@@ -1,0 +1,50 @@
+package com.example.day_loop
+
+import android.app.Service
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.RemoteException
+import java.util.concurrent.Executors
+
+/** Short-lived bound service; no foreground service or continuously running work. */
+class NotificationDatabaseService : Service() {
+    private val executor = Executors.newSingleThreadExecutor()
+    private val messenger = Messenger(object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(message: Message) {
+            if (message.what != NotificationBridge.RECONCILE) {
+                super.handleMessage(message)
+                return
+            }
+            val reply = message.replyTo ?: return
+            val clearDisplayed = message.data.getBoolean("clearDisplayed")
+            executor.execute {
+                val result = Message.obtain(null, NotificationBridge.FINISHED)
+                try {
+                    NotificationScheduler.reconcile(applicationContext, clearDisplayed)
+                } catch (error: Exception) {
+                    android.util.Log.e("DayLoop", "Reminder database reconciliation failed", error)
+                    result.data = Bundle().apply {
+                        putString("error", error.message ?: error.javaClass.simpleName)
+                    }
+                }
+                try {
+                    reply.send(result)
+                } catch (_: RemoteException) {
+                    // The caller exited; committed database changes remain valid.
+                }
+            }
+        }
+    })
+
+    override fun onBind(intent: Intent): IBinder = messenger.binder
+
+    override fun onDestroy() {
+        executor.shutdown()
+        super.onDestroy()
+    }
+}
