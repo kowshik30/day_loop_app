@@ -1,7 +1,9 @@
 # Verification instructions (not executed in this session)
 
 The user requested implementation without running tests, building APKs, or starting an
-emulator. Only dependency resolution, formatting and static analysis were performed.
+emulator. Dependency resolution, formatting and Dart static analysis were performed.
+For the notification and day-closure corrections, `:app:compileDebugKotlin` also passed
+without assembling an APK, installing/launching the app, or executing any tests.
 
 Written source suites:
 - `test/domain_test.dart`: denominator, weighting, zero-task days, timestamps, streaks,
@@ -11,6 +13,10 @@ Written source suites:
 - `test/export_backup_test.dart`: real XLSX typed cells, formula-safe titles, PDF structure,
   and invalid backup rejection.
 - `test/widget_test.dart`: onboarding and exactly five primary navigation destinations.
+- `test/accountability_regression_test.dart`: completion feedback expiration, dismissal
+  without accidental day closure, and rejection of a blank reflection.
+- `test/repository_test.dart` additionally covers atomic reflection/day closure and
+  retention of unfinished task outcomes.
 - `integration_test/dayloop_flow_test.dart`: onboard, create a task, visit Calendar.
 
 When the owner is ready to validate:
@@ -59,3 +65,14 @@ key and review native notification behavior on physical hardware before release.
 unexecuted native rule tests for morning suppression, real task counts, quiet-hour boundaries,
 skip/vacation/active days, zero-task review, reopening and once-only appreciation. Run native
 unit tests only when verification is authorized; they were not executed here.
+
+`NotificationTimingTest.kt` contains unexecuted cases for next-day fallback alarms,
+repeat intervals, failed-delivery backoff, cancelled/skipped days, quiet hours, snooze,
+once-only check-ins, post-review appreciation and independent reflection controls.
+
+After installing the update, inspect Settings → Notification diagnostics → Recalculate
+reminders. Confirm that actual next alarm times appear and there is no scheduling error.
+Set check-ins a few minutes ahead on a physical device with a pending task; use an empty
+day for the morning-planning case. Verify delivery after leaving the app normally, quiet
+hours and snooze, and verify that completing the task cancels stale pending notifications.
+Native compilation does not establish runtime SQLite or alarm-delivery correctness.

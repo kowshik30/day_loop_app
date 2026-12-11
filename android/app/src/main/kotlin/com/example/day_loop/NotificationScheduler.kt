@@ -1,97 +1,223 @@
 package com.example.day_loop
 
 import android.app.AlarmManager
-import android.app.PendingIntent
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.graphics.Color
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.work.*
+import androidx.work.Worker
+import androidx.work.WorkerParameters
 import org.json.JSONObject
 import java.time.ZonedDateTime
-import java.time.Instant
 
 object NotificationScheduler {
-    private val ids=mapOf("morning" to 101,"afternoon" to 102,"evening" to 103,"review" to 104,"reflection" to 105,"weekly" to 106,"midnight" to 107)
-    private val defaultTimes=mapOf("morning" to 420,"afternoon" to 780,"evening" to 1080,"review" to 1260)
-    private fun alarmIntent(context:Context,kind:String)=PendingIntent.getBroadcast(context,ids.getValue(kind),Intent(context,DayLoopReceiver::class.java).setAction("dayloop.ALARM").putExtra("kind",kind),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    private fun schedule(context:Context,kind:String,at:Long){val manager=context.getSystemService(Context.ALARM_SERVICE) as AlarmManager;val intent=alarmIntent(context,kind);manager.cancel(intent);try{if(Build.VERSION.SDK_INT<31||manager.canScheduleExactAlarms())manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,intent)else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,intent)}catch(_:SecurityException){manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,intent)}}
-    private fun cancel(context:Context,kind:String){(context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(alarmIntent(context,kind));(context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(ids.getValue(kind))}
-    @Synchronized fun reconcile(context:Context,clearDisplayed:Boolean=false){
-        if(clearDisplayed){val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager;ids.values.filter{it!=107}.forEach{manager.cancel(it)}}
-        if(!NativeStore.path(context).exists())return
-        NativeStore(context).use{store->
-            val s=store.get("preferences","settings")?:return;store.maintain(s)
-            val now=ZonedDateTime.now();val day=now.toLocalDate().toString();val daily=store.get("days",day);val tasks=store.tasks(day)
-            channels(context,s)
-            val alarm=context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            for((kind,_) in ids){if(kind=="midnight")continue;alarm.cancel(alarmIntent(context,kind))}
-            val eligible=NotificationManagerCompat.from(context).areNotificationsEnabled()&&s.optBoolean("onboarded")&&!s.optBoolean("vacation")&&daily?.optBoolean("skipped")!=true&&NotificationRuleEngine.active(s,now.toLocalDate())
-            if(!eligible){ids.keys.filter{it!="midnight"}.forEach{cancel(context,it)}}else{
-                for(kind in ids.keys.filter{it!="midnight"}){
-                    val parent=if(kind=="reflection")"review" else if(kind=="weekly")"morning" else kind
-                    if(kind in defaultTimes.keys&&!s.optBoolean("${parent}Enabled",true)){cancel(context,kind);continue}
-                    if(kind=="reflection"&&!s.optBoolean("reflectionReminder",true)||kind=="weekly"&&(!s.optBoolean("weeklyReport",true)||now.dayOfWeek.value!=1)){cancel(context,kind);continue}
-                    val minute=s.optInt(parent,defaultTimes.getValue(parent))
-                    val base=now.toLocalDate().atTime(minute/60,minute%60).atZone(now.zone).plusMinutes(if(kind=="reflection")5 else 0)
-                    val record=store.get("notification_records","$day:$kind")
-                    val repeat=kind=="morning"&&tasks.isEmpty()||kind=="review"&&tasks.any{it.optString("status")=="pending"}
-                    val appropriate=when(kind){"morning"->tasks.isEmpty();"afternoon","evening"->tasks.any{it.optString("status")=="pending"};"review"->tasks.isEmpty()||tasks.any{it.optString("status")=="pending"}||tasks.all{it.optString("status")=="completed"}&&store.get("notification_records","appreciation:$day")==null;else->true}
-                    if(!appropriate){cancel(context,kind);continue}
-                    var at=if(record==null)maxOf(base.toInstant().toEpochMilli(),System.currentTimeMillis()+1500)else if(repeat)maxOf(record.optLong("lastAt")+s.optInt(if(kind=="morning")"noTaskInterval" else "pendingInterval",30).coerceAtLeast(1)*60000L,System.currentTimeMillis()+1500)else Long.MAX_VALUE
-                    val snooze=store.get("notification_records","snooze:$day")?.optLong("until",0)?:0;at=maxOf(at,snooze)
-                    if(at<Long.MAX_VALUE){var candidate=Instant.ofEpochMilli(at).atZone(now.zone);if(NotificationRuleEngine.quiet(s,candidate)){val end=s.optInt("quietEnd",420);var resume=candidate.toLocalDate().atTime(end/60,end%60).atZone(now.zone);if(!resume.isAfter(candidate))resume=resume.plusDays(1);candidate=resume;at=candidate.toInstant().toEpochMilli()};if(candidate.toLocalDate()==now.toLocalDate()){schedule(context,kind,at);store.put("notification_records","scheduled:$kind",JSONObject().put("at",at).put("day",day))}}
+    private val ids = mapOf("morning" to 101, "afternoon" to 102, "evening" to 103,
+        "review" to 104, "reflection" to 105, "weekly" to 106, "midnight" to 107, "recovery" to 108)
+    private val routines = listOf("morning", "afternoon", "evening", "review", "reflection", "weekly")
+
+    private fun alarmIntent(context: Context, kind: String): PendingIntent = PendingIntent.getBroadcast(
+        context, ids.getValue(kind),
+        Intent(context, DayLoopReceiver::class.java).setAction("dayloop.ALARM").putExtra("kind", kind),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    private fun schedule(context: Context, kind: String, at: Long): String {
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = alarmIntent(context, kind)
+        // Setting an alarm with the same PendingIntent replaces it without duplicates.
+        try {
+            if (Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()) {
+                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+                return "Exact alarm"
+            }
+        } catch (_: SecurityException) {
+            // Special access can change between checking and scheduling.
+        }
+        manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+        return "Inexact alarm (Android may delay delivery)"
+    }
+
+    private fun cancel(context: Context, kind: String) {
+        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(alarmIntent(context, kind))
+        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(ids.getValue(kind))
+    }
+
+    fun recover(context: Context) {
+        schedule(context, "recovery", System.currentTimeMillis() + 5 * 60000L)
+    }
+
+    @Synchronized
+    fun reconcile(context: Context, clearDisplayed: Boolean = false) {
+        if (!NativeStore.path(context).exists()) return
+        if (clearDisplayed) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            routines.forEach { manager.cancel(ids.getValue(it)) }
+        }
+        val now = ZonedDateTime.now()
+        // Keep rollover alive even if a transient database failure prevents routine scheduling.
+        schedule(context, "midnight", now.toLocalDate().plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli() + 1000)
+        NativeStore(context).use { store ->
+            val settings = store.get("preferences", "settings") ?: return@use
+            store.maintain(settings)
+            val day = now.toLocalDate().toString()
+            val daily = store.get("days", day)
+            val tasks = store.tasks(day)
+            val appreciated = store.get("notification_records", "appreciation:$day") != null
+            val reflected = store.get("reflections", day) != null
+            val snooze = store.get("notification_records", "snooze:$day")?.optLong("until", 0L) ?: 0L
+            channels(context, settings)
+            val allowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
+            var planned = 0
+            for (kind in routines) {
+                val next = if (allowed) NotificationTiming.next(kind, settings, tasks, daily,
+                    store.get("notification_records", "$day:$kind"), appreciated, reflected, snooze, now) else null
+                if (next == null) {
+                    cancel(context, kind)
+                    store.db.delete("notification_records", "id=?", arrayOf("scheduled:$kind"))
+                    continue
                 }
-                // Completion following review time can earn appreciation immediately, once.
-                val review=s.optInt("review",1260)
-                if(s.optBoolean("reviewEnabled",true)&&now.hour*60+now.minute>=review&&tasks.isNotEmpty()&&tasks.all{it.optString("status")=="completed"}){
-                    val decision=NotificationRuleEngine.evaluate("review",tasks,s,daily,store.get("notification_records","appreciation:$day")!=null,now)
-                    if(decision!=null&&post(context,"review",decision,s)){store.put("notification_records","appreciation:$day",JSONObject().put("at",System.currentTimeMillis()));store.put("notification_records","$day:review",JSONObject().put("lastAt",System.currentTimeMillis()))}
+                val mode = schedule(context, kind, next.toInstant().toEpochMilli())
+                store.put("notification_records", "scheduled:$kind", JSONObject()
+                    .put("kind", kind).put("at", next.toInstant().toEpochMilli())
+                    .put("day", next.toLocalDate().toString()).put("mode", mode))
+                planned++
+            }
+            store.put("notification_records", "scheduler-health", JSONObject()
+                .put("at", System.currentTimeMillis()).put("scheduled", planned)
+                .put("status", when {
+                    !allowed -> "Notifications are disabled in Android settings"
+                    !settings.optBoolean("onboarded") -> "Finish onboarding to activate reminders"
+                    settings.optBoolean("vacation") -> "Vacation mode pauses reminders"
+                    planned == 0 -> "No eligible reminders: check active days and enabled check-ins"
+                    else -> "$planned reminder alarms scheduled"
+                }))
+            for (achievement in store.objects("achievements")) {
+                val name = achievement.optString("name")
+                if (store.get("notification_records", "achievement:$name") == null &&
+                    NotificationRuleEngine.allowed(settings, daily, now)) {
+                    if (post(context, "review", NotificationDecision("A small milestone",
+                            "You've earned $name. Keep growing, one small step at a time.", "achievements", "insights"),
+                            settings, 500 + name.hashCode().and(0xFFF))) {
+                        store.put("notification_records", "achievement:$name", JSONObject().put("at", System.currentTimeMillis()))
+                    }
                 }
             }
-            schedule(context,"midnight",now.toLocalDate().plusDays(1).atStartOfDay(now.zone).toInstant().toEpochMilli()+1000)
-            for(achievement in store.objects("achievements")){val id=achievement.optString("name");if(store.get("notification_records","achievement:$id")==null&&NotificationRuleEngine.allowed(s,daily,now)){
-                if(post(context,"review",NotificationDecision("A small milestone","You've earned $id. Keep growing, one small step at a time.","achievements","insights"),s,500+id.hashCode().and(0xFFF))){store.put("notification_records","achievement:$id",JSONObject().put("at",System.currentTimeMillis()))}
-            }}
+        }
+        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(alarmIntent(context, "recovery"))
+    }
+
+    @Synchronized
+    fun trigger(context: Context, kind: String) {
+        if (kind == "midnight" || kind == "recovery") {
+            reconcile(context)
+            return
+        }
+        if (kind !in routines || !NativeStore.path(context).exists()) return
+        // Always replace a consumed alarm, even when late, snoozed, or no longer relevant.
+        try {
+            NativeStore(context).use { store ->
+                val settings = store.get("preferences", "settings") ?: return@use
+                store.maintain(settings)
+                val now = ZonedDateTime.now()
+                val day = now.toLocalDate().toString()
+                if (!NotificationTiming.enabled(kind, settings)) return@use
+                if (now.isBefore(NotificationTiming.base(kind, settings, now.toLocalDate(), now))) return@use
+                if ((store.get("notification_records", "snooze:$day")?.optLong("until", 0L) ?: 0L) > System.currentTimeMillis()) return@use
+                if (kind == "reflection" && store.get("reflections", day) != null) return@use
+                val tasks = store.tasks(day)
+                val decision = NotificationRuleEngine.evaluate(kind, tasks, settings, store.get("days", day),
+                    store.get("notification_records", "appreciation:$day") != null, now) ?: return@use
+                val key = "$day:$kind"
+                val record = store.get("notification_records", key)
+                val last = record?.optLong("lastAt", 0L) ?: 0L
+                val newAppreciation = decision.appreciation && record?.optBoolean("appreciation") != true
+                if (last > 0 && !newAppreciation) {
+                    val repeat = kind == "morning" || kind == "review" || !record!!.optBoolean("delivered", true)
+                    if (!repeat || System.currentTimeMillis() - last < NotificationTiming.intervalMillis(kind, settings) - 1000) return@use
+                }
+                val delivered = post(context, kind, decision, settings)
+                store.transaction {
+                    store.put("notification_records", key, JSONObject().put("lastAt", System.currentTimeMillis())
+                        .put("delivered", delivered).put("appreciation", decision.appreciation))
+                    if (delivered && decision.appreciation) store.put("notification_records", "appreciation:$day",
+                        JSONObject().put("at", System.currentTimeMillis()))
+                    if (kind == "review" && tasks.isEmpty()) {
+                        val daily = store.get("days", day) ?: JSONObject()
+                        store.put("days", day, daily.put("unplanned", true))
+                    }
+                    store.log(if (delivered) "$kind delivered for $day" else "$kind blocked by Android notification settings")
+                }
+            }
+        } finally {
+            reconcile(context)
         }
     }
-    @Synchronized fun trigger(context:Context,kind:String){
-        if(kind=="midnight"){reconcile(context);return};if(!NativeStore.path(context).exists())return
-        NativeStore(context).use{store->
-            val s=store.get("preferences","settings")?:return;store.maintain(s)
-            val now=ZonedDateTime.now();val day=now.toLocalDate().toString();val key="$day:$kind"
-            val parent=if(kind=="reflection")"review" else if(kind=="weekly")"morning" else kind
-            if(kind in defaultTimes.keys&&!s.optBoolean("${parent}Enabled",true))return
-            val minute=s.optInt(parent,defaultTimes.getValue(parent))
-            val base=now.toLocalDate().atTime(minute/60,minute%60).atZone(now.zone).plusMinutes(if(kind=="reflection")5 else 0)
-            if(now.isBefore(base))return
-            val last=store.get("notification_records",key)?.optLong("lastAt")?:0
-            val interval=s.optInt(if(kind=="morning")"noTaskInterval" else "pendingInterval",30).coerceAtLeast(1)*60000L
-            if(last>0&&(kind!in listOf("morning","review")||System.currentTimeMillis()-last<interval-1000))return
-            val snooze=store.get("notification_records","snooze:$day")?.optLong("until",0)?:0
-            if(snooze>System.currentTimeMillis())return
-            val decision=NotificationRuleEngine.evaluate(kind,store.tasks(day),s,store.get("days",day),store.get("notification_records","appreciation:$day")!=null,now)
-            if(decision!=null&&post(context,kind,decision,s)){store.put("notification_records",key,JSONObject().put("lastAt",System.currentTimeMillis()));if(decision.appreciation)store.put("notification_records","appreciation:$day",JSONObject().put("at",System.currentTimeMillis()));store.log("$kind delivered for $day");if(kind=="review"&&store.tasks(day).isEmpty()){val daily=store.get("days",day)?:JSONObject();store.put("days",day,daily.put("unplanned",true))}}
+
+    private fun channelId(base: String, settings: JSONObject): String =
+        "${base}_s${if (settings.optBoolean("sound", true)) 1 else 0}v${if (settings.optBoolean("vibration", true)) 1 else 0}"
+
+    private fun channels(context: Context, settings: JSONObject) {
+        if (Build.VERSION.SDK_INT < 26) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        mapOf("daily_planning" to "Daily planning", "progress_checkins" to "Progress check-ins",
+            "pending_reminders" to "Pending-task reminders", "achievements" to "Achievements",
+            "weekly_summaries" to "Weekly summaries").forEach { (id, name) ->
+            manager.createNotificationChannel(NotificationChannel(channelId(id, settings), name, NotificationManager.IMPORTANCE_DEFAULT).apply {
+                enableVibration(settings.optBoolean("vibration", true))
+                if (!settings.optBoolean("sound", true)) setSound(null, null)
+            })
         }
-        reconcile(context)
     }
-    private fun channelId(base:String,s:JSONObject)="${base}_s${if(s.optBoolean("sound",true))1 else 0}v${if(s.optBoolean("vibration",true))1 else 0}"
-    private fun channels(context:Context,s:JSONObject){val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        mapOf("daily_planning" to "Daily planning","progress_checkins" to "Progress check-ins","pending_reminders" to "Pending-task reminders","achievements" to "Achievements","weekly_summaries" to "Weekly summaries").forEach{(id,name)->manager.createNotificationChannel(NotificationChannel(channelId(id,s),name,NotificationManager.IMPORTANCE_DEFAULT).apply{enableVibration(s.optBoolean("vibration",true));if(!s.optBoolean("sound",true))setSound(null,null)})}
-    }
-    private fun launch(context:Context,link:String,request:Int)=PendingIntent.getActivity(context,request,Intent(context,MainActivity::class.java).putExtra("link",link).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    private fun action(context:Context,action:String,kind:String)=PendingIntent.getBroadcast(context,ids.getValue(kind)*10+if(action=="snooze")1 else if(action=="skip")2 else 3,Intent(context,DayLoopReceiver::class.java).setAction("dayloop.ACTION").putExtra("action",action).putExtra("kind",kind),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    private fun post(context:Context,kind:String,decision:NotificationDecision,s:JSONObject,overrideId:Int?=null):Boolean{
-        if(!NotificationManagerCompat.from(context).areNotificationsEnabled())return false
-        val builder=NotificationCompat.Builder(context,channelId(decision.channel,s)).setSmallIcon(com.example.day_loop.R.drawable.ic_notification).setContentTitle(decision.title).setContentText(decision.message).setStyle(NotificationCompat.BigTextStyle().bigText(decision.message)).setColor(Color.rgb(22,128,93)).setAutoCancel(true).setOnlyAlertOnce(true).setContentIntent(launch(context,decision.link,ids.getValue(kind))).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-        if(kind=="morning"){builder.addAction(0,"Create task",launch(context,"create",201));builder.addAction(0,"Skip day",action(context,"skip",kind))}
-        else if(!decision.appreciation&&kind in listOf("afternoon","evening","review")){builder.addAction(0,"View pending tasks",launch(context,"pending",202));builder.addAction(0,"Log completed tasks",launch(context,"complete",203));if(kind=="review")builder.addAction(0,"Move to tomorrow",action(context,"move",kind))}
-        if(!decision.appreciation)builder.addAction(0,"Snooze",action(context,"snooze",kind))
-        return try{NotificationManagerCompat.from(context).notify(overrideId?:ids.getValue(kind),builder.build());true}catch(_:SecurityException){false}
+
+    private fun launch(context: Context, link: String, request: Int): PendingIntent = PendingIntent.getActivity(
+        context, request, Intent(context, MainActivity::class.java).putExtra("link", link)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    private fun action(context: Context, action: String, kind: String): PendingIntent = PendingIntent.getBroadcast(
+        context, ids.getValue(kind) * 10 + when (action) { "snooze" -> 1; "skip" -> 2; else -> 3 },
+        Intent(context, DayLoopReceiver::class.java).setAction("dayloop.ACTION").putExtra("action", action).putExtra("kind", kind),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    private fun post(context: Context, kind: String, decision: NotificationDecision, settings: JSONObject, overrideId: Int? = null): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (manager.getNotificationChannel(channelId(decision.channel, settings))?.importance == NotificationManager.IMPORTANCE_NONE) return false
+        }
+        val builder = NotificationCompat.Builder(context, channelId(decision.channel, settings))
+            .setSmallIcon(R.drawable.ic_notification).setContentTitle(decision.title).setContentText(decision.message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(decision.message)).setColor(Color.rgb(22, 128, 93))
+            .setAutoCancel(true).setOnlyAlertOnce(false).setContentIntent(launch(context, decision.link, ids.getValue(kind)))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        if (kind == "morning") {
+            builder.addAction(0, "Create task", launch(context, "create", 201))
+            builder.addAction(0, "Skip day", action(context, "skip", kind))
+        } else if (!decision.appreciation && kind in listOf("afternoon", "evening", "review")) {
+            builder.addAction(0, "View pending tasks", launch(context, "pending", 202))
+            builder.addAction(0, "Log completed tasks", launch(context, "complete", 203))
+            if (kind == "review") builder.addAction(0, "Move to tomorrow", action(context, "move", kind))
+        }
+        if (!decision.appreciation) builder.addAction(0, "Snooze", action(context, "snooze", kind))
+        return try {
+            NotificationManagerCompat.from(context).notify(overrideId ?: ids.getValue(kind), builder.build())
+            true
+        } catch (_: SecurityException) {
+            false
+        }
     }
 }
-class ReconcileWorker(context:Context,params:WorkerParameters):Worker(context,params){override fun doWork():Result=try{NotificationBridge.reconcile(applicationContext);Result.success()}catch(_:Exception){Result.retry()}}
+
+class ReconcileWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+    override fun doWork(): Result = try {
+        NotificationBridge.reconcile(applicationContext)
+        Result.success()
+    } catch (_: Exception) {
+        Result.retry()
+    }
+}

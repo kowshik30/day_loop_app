@@ -18,5 +18,5 @@ class DayLoopReceiver:BroadcastReceiver(){
             };store.log("Action ${intent.getStringExtra("action")}")};NotificationScheduler.reconcile(context)}
             else->NotificationScheduler.reconcile(context)
         }
-    }catch(e:Exception){android.util.Log.e("DayLoop","Background reconciliation failed",e)}finally{pending.finish()}}}
+    }catch(e:Exception){android.util.Log.e("DayLoop","Background reconciliation failed",e);try{NotificationScheduler.recover(context)}catch(recovery:Exception){android.util.Log.e("DayLoop","Reminder recovery could not be scheduled",recovery)}}finally{pending.finish()}}}
 }

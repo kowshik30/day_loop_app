@@ -164,10 +164,29 @@ class Repository {
   );
   Future<void> deleteList(String id) =>
       app.run(() => app.db.remove('lists', id));
-  Future<void> saveReflection(String day, Map<String, dynamic> value) =>
-      app.run(
-        () => app.db.put('reflections', day, {...value, 'updated': timestamp}),
-      );
+  Future<void> closeDay(String day) => app.run(() => _closeDay(day));
+
+  Future<void> _closeDay(String day) => app.db.put('days', day, {
+    ...?app.days.where((record) => record['id'] == day).firstOrNull,
+    'closedAt': timestamp,
+    'skipped': app.skipped(day),
+  });
+
+  Future<void> saveReflection(
+    String day,
+    Map<String, dynamic> value, {
+    bool closeDay = false,
+  }) => app.run(() async {
+    if (!['mood', 'well', 'incomplete', 'improve', 'grateful'].any(
+      (key) => value[key] is String && (value[key] as String).trim().isNotEmpty,
+    )) {
+      throw StateError('Write at least one reflection before saving.');
+    }
+    await app.db.transaction(() async {
+      await app.db.put('reflections', day, {...value, 'updated': timestamp});
+      if (closeDay) await _closeDay(day);
+    });
+  });
   Future<void> saveRecurrence(Task task, Map<String, dynamic> rule) => app.run(
     () => app.db.transaction(() async {
       final target =

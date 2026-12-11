@@ -19,14 +19,17 @@ class NotificationScheduler {
   }
 
   Future<void> reconcile() => channel.invokeMethod('reconcile');
-  Future<void> requestPermission() async {
-    await plugin
+  Future<bool> requestPermission() async {
+    final granted = await plugin
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
         >()
         ?.requestNotificationsPermission();
-    await reconcile();
+    return granted ?? false;
   }
+
+  Future<void> openNotificationSettings() =>
+      channel.invokeMethod('notificationSettings');
 
   Future<void> requestExactAccess() => channel.invokeMethod('exactAccess');
   Future<Map<String, dynamic>> diagnostics() async => Map<String, dynamic>.from(

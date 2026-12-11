@@ -7,8 +7,10 @@ import '../../shared/models/models.dart';
 import '../../shared/providers/app_state.dart';
 import '../../shared/widgets/common.dart';
 import '../reflections/reflection_screen.dart';
+import '../settings/notification_diagnostics_screen.dart';
 import 'task_editor.dart';
 import 'task_tile.dart';
+import 'day_closure_sheet.dart';
 
 class TodayScreen extends ConsumerStatefulWidget {
   const TodayScreen({super.key});
@@ -158,6 +160,23 @@ class _TodayState extends ConsumerState<TodayScreen> {
           const SizedBox(height: 8),
           Text(message, style: Theme.of(context).textTheme.bodyLarge),
           const SizedBox(height: 18),
+          if (app.error?.contains('reminder reconciliation') == true)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.notifications_paused_outlined),
+                title: const Text('Reminders need attention'),
+                subtitle: const Text(
+                  'Your tasks are saved. Check notification diagnostics to restore reminders.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const NotificationDiagnosticsScreen(),
+                  ),
+                ),
+              ),
+            ),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(20),
@@ -332,53 +351,26 @@ class _TodayState extends ConsumerState<TodayScreen> {
   }
 
   Future<void> _closure(BuildContext context, AppState app) async {
-    await showModalBottomSheet(
+    final day = todayKey;
+    final choice = await showModalBottomSheet<DayClosureChoice>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (c) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: .75,
-        builder: (c, controller) => ListView(
-          controller: controller,
-          padding: const EdgeInsets.all(20),
-          children: [
-            Text(
-              'Close your day with kindness',
-              style: Theme.of(c).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Complete, reschedule, cancel, or leave each unfinished intention as it is.',
-            ),
-            ...app
-                .forDay(todayKey)
-                .where((t) => t.pending)
-                .map((t) => TaskTile(t)),
-            FilledButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('Leave unfinished & close'),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(c);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => ReflectionScreen(todayKey)),
-                );
-              },
-              child: const Text('Reflect on today'),
-            ),
-          ],
+      builder: (_) => DayClosureSheet(day: day),
+    );
+    if (!context.mounted || choice == null) return;
+    if (choice == DayClosureChoice.reflect) {
+      await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ReflectionScreen(day, closeDayOnSave: true),
         ),
-      ),
-    );
-    await app.run(
-      () => app.db.put('days', todayKey, {
-        ...?app.days.where((d) => d['id'] == todayKey).firstOrNull,
-        'closedAt': timestamp,
-        'skipped': app.skipped(todayKey),
-      }),
-    );
+      );
+    } else {
+      await app.repository.closeDay(day);
+      if (context.mounted) {
+        showFeedback(context, 'Day closed. Your progress is saved.');
+      }
+    }
   }
 }

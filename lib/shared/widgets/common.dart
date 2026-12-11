@@ -3,17 +3,31 @@ import 'package:intl/intl.dart';
 
 import '../models/models.dart';
 
+void showFeedback(
+  BuildContext context,
+  String message, {
+  SnackBarAction? action,
+}) {
+  final messenger = ScaffoldMessenger.of(context);
+  messenger.clearSnackBars();
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(message),
+      action: action,
+      persist: false,
+      duration: const Duration(seconds: 4),
+      showCloseIcon: true,
+      behavior: SnackBarBehavior.floating,
+    ),
+  );
+}
+
 Future<void> guard(BuildContext context, Future<void> Function() action) async {
   try {
     await action();
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString()),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      showFeedback(context, e.toString());
     }
   }
 }

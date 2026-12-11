@@ -17,16 +17,26 @@ been rebuilt or verified on-device in this session.
    special-access page. The app never requests restricted USE_EXACT_ALARM.
 3. Select enabled check-ins, reminder intervals, active days, quiet hours and vacation.
 4. Settings → Notification diagnostics shows permission state, timezone, battery
-   restriction status and recent receiver logs. Test notification is an explicit user action.
+   restriction status, actual next alarm times, exact/inexact scheduling mode, the last
+   scheduling failure and recent receiver logs. Recalculate reminders retries scheduling.
+   Test notification is an explicit user action.
 
 ## Scheduling
 `NotificationScheduler.kt` runs in the private `:reminders` process and owns one AlarmManager PendingIntent per trigger, replaces
 existing alarms on reconciliation, and persists delivery/snooze/appreciation markers.
+`NotificationTiming.kt` selects the next eligible local date and time. When today's reminder
+is already delivered or unnecessary, the next active day is armed instead of relying solely
+on midnight rollover. Consumed alarms reconcile in a finally block even when delivery is
+skipped, early or snoozed. Transient native failures arrange a five-minute recovery alarm;
+Android may defer it under the same operating-system scheduling policies.
 `NotificationRuleEngine.kt` queries current committed tasks and daily settings at delivery.
 Morning repeats only when no planned task exists; check-ins require pending tasks; review
 repeats until resolution. Completed checklists never inflate counts. Appreciation requires
 every planned task to be completed, and is recorded once per local date. Cancellation and
 rescheduling can resolve pending reminders without qualifying a day for appreciation.
+Blocked channels are recorded as failed deliveries with an interval before retry, avoiding
+rapid alarm loops. Reflection reminders are suppressed after a reflection has
+been saved and remain independent of the end-of-day check-in toggle.
 
 Flutter local notifications supplies permission support and the foreground diagnostic
 notification. The background receiver uses Android NotificationCompat directly, avoiding a
@@ -69,6 +79,9 @@ session, as requested. Follow the acceptance matrix in TESTING.md before distrib
 Drift's connection setup enables a 10-second busy timeout before migrations and checks
 journal mode before switching to WAL. Native SQLite opens with ENABLE_WRITE_AHEAD_LOGGING
 already set, avoiding a temporary switch back to Android's default journal mode.
+Native timeout configuration consumes the result row with rawQuery. Android execSQL must
+not be used for this PRAGMA: a row-returning statement can raise an unknown SQLite error
+and abort the entire notification reconciliation before any routine alarm is scheduled.
 
 All native access to `dayloop.sqlite` runs in the private `:reminders` process: alarm and
 action receivers are assigned to that process, and main-process calls and WorkManager jobs
@@ -81,3 +94,6 @@ service. WorkManager initialization remains in the main process.
 Duplicate maintenance calls share one in-flight operation. A failed app initialization
 closes its database connection before allowing a retry. Failure to reconcile reminders is
 reported independently and does not prevent opening successfully loaded local task data.
+Notification permission requests report the Android permission result separately from
+reconciliation. A scheduling failure no longer masquerades as a permission denial; it is
+retained in diagnostics and surfaced through the Today reminder-health card.

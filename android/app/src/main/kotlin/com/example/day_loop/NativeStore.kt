@@ -17,7 +17,20 @@ class NativeStore(context:Context):java.io.Closeable {
     // switching afterward can conflict with Drift's already-open WAL connection.
     val db=SQLiteDatabase.openDatabase(path(context).path,null,
         SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING)
-    init { db.execSQL("PRAGMA busy_timeout=10000") }
+    init {
+        try {
+            // This PRAGMA returns a row. execSQL() expects no result rows and
+            // throws SQLiteException on Android before any alarm can be set.
+            db.rawQuery("PRAGMA busy_timeout=10000", null).use { cursor ->
+                check(cursor.moveToFirst() && cursor.getLong(0) == 10000L) {
+                    "Could not configure reminder database lock timeout"
+                }
+            }
+        } catch (error: Exception) {
+            db.close()
+            throw error
+        }
+    }
     override fun close(){db.close()}
     fun objects(table:String):List<JSONObject> {
         require(table in setOf("tasks","preferences","days","notification_records","recurrence","achievements"))

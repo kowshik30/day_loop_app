@@ -28,6 +28,11 @@ class NotificationDatabaseService : Service() {
                     NotificationScheduler.reconcile(applicationContext, clearDisplayed)
                 } catch (error: Exception) {
                     android.util.Log.e("DayLoop", "Reminder database reconciliation failed", error)
+                    try {
+                        NotificationScheduler.recover(applicationContext)
+                    } catch (recoveryError: Exception) {
+                        android.util.Log.e("DayLoop", "Could not schedule reminder recovery", recoveryError)
+                    }
                     result.data = Bundle().apply {
                         putString("error", error.message ?: error.javaClass.simpleName)
                     }

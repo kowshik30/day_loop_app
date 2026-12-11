@@ -91,16 +91,27 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> reconcileReminders() async {
+  Future<bool> reconcileReminders() async {
     try {
       await notifications.reconcile();
       error = null;
+      await db.remove('notification_records', 'scheduler-error');
       await refresh();
+      return true;
     } catch (e) {
       // A deferred reminder failure must not prevent access to saved local data.
       error =
           'Your data is available, but reminder reconciliation needs attention: $e';
+      try {
+        await db.put('notification_records', 'scheduler-error', {
+          'at': DateTime.now().millisecondsSinceEpoch,
+          'error': e.toString(),
+        });
+      } catch (_) {
+        // Keep the original scheduling error if the database is also unavailable.
+      }
       notifyListeners();
+      return false;
     }
   }
 

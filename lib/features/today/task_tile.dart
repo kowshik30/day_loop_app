@@ -31,19 +31,14 @@ class TaskTile extends ConsumerWidget {
                         v! ? 'completed' : 'pending',
                       );
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              v
-                                  ? 'A small win. Well done.'
-                                  : 'Intention reopened',
-                            ),
-                            action: SnackBarAction(
-                              label: 'Undo',
-                              onPressed: () => guard(
-                                context,
-                                () => app.repository.restoreTask(task),
-                              ),
+                        showFeedback(
+                          context,
+                          v ? 'A small win. Well done.' : 'Intention reopened',
+                          action: SnackBarAction(
+                            label: 'Undo',
+                            onPressed: () => guard(
+                              context,
+                              () => app.repository.restoreTask(task),
                             ),
                           ),
                         );
@@ -137,17 +132,14 @@ class TaskTile extends ConsumerWidget {
                     )) {
                       await app.repository.deleteTask(task);
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: const Text(
-                              'Task removed; history retained',
-                            ),
-                            action: SnackBarAction(
-                              label: 'Undo',
-                              onPressed: () => guard(
-                                context,
-                                () => app.repository.restoreTask(task),
-                              ),
+                        showFeedback(
+                          context,
+                          'Task removed; history retained',
+                          action: SnackBarAction(
+                            label: 'Undo',
+                            onPressed: () => guard(
+                              context,
+                              () => app.repository.restoreTask(task),
                             ),
                           ),
                         );

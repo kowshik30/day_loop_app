@@ -109,4 +109,32 @@ void main() {
     expect(app.tasks.single.completed, null);
     expect((await app.db.rows('history')).length, 3);
   });
+  test('reflection and closure are saved together without changing unfinished outcomes', () async {
+    await app.repository.saveTask(
+      Task(id: 'unfinished', title: 'Read', day: todayKey),
+    );
+    await app.repository.saveReflection(todayKey, {
+      'well': 'I made time to pause.',
+    }, closeDay: true);
+    expect(app.reflections.single['well'], 'I made time to pause.');
+    expect(
+      app.days.firstWhere((d) => d['id'] == todayKey)['closedAt'],
+      isNotNull,
+    );
+    expect(app.tasks.single.status, 'pending');
+  });
+  test('a blank reflection never creates history or closes the day', () async {
+    await expectLater(
+      app.repository.saveReflection(todayKey, {
+        'mood': '  ',
+        'reason': 'Other',
+      }, closeDay: true),
+      throwsStateError,
+    );
+    expect(app.reflections, isEmpty);
+    expect(
+      app.days.where((d) => d['id'] == todayKey).firstOrNull?['closedAt'],
+      isNull,
+    );
+  });
 }

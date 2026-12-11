@@ -5,7 +5,8 @@ import '../../shared/providers/app_state.dart';
 import '../../shared/widgets/common.dart';
 
 class ReflectionScreen extends ConsumerStatefulWidget {
-  const ReflectionScreen(this.day, {super.key});
+  const ReflectionScreen(this.day, {this.closeDayOnSave = false, super.key});
+  final bool closeDayOnSave;
   final String day;
   @override
   ConsumerState<ReflectionScreen> createState() => _ReflectionState();
@@ -21,6 +22,8 @@ class _ReflectionState extends ConsumerState<ReflectionScreen> {
   };
   late Map<String, TextEditingController> controllers;
   String reason = 'Other';
+  bool saving = false;
+  bool empty = false;
   @override
   void initState() {
     super.initState();
@@ -47,7 +50,13 @@ class _ReflectionState extends ConsumerState<ReflectionScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('A moment to reflect')),
+    appBar: AppBar(
+      title: Text(
+        widget.closeDayOnSave
+            ? 'Reflect and close your day'
+            : 'A moment to reflect',
+      ),
+    ),
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
@@ -87,17 +96,54 @@ class _ReflectionState extends ConsumerState<ReflectionScreen> {
           onChanged: (v) => reason = v!,
         ),
         const SizedBox(height: 24),
+        if (empty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Semantics(
+              liveRegion: true,
+              child: const Text(
+                'Write a little in at least one field, or go back to close without a reflection.',
+              ),
+            ),
+          ),
         FilledButton(
-          onPressed: () => guard(context, () async {
-            await ref.read(appProvider).repository.saveReflection(widget.day, {
-              for (final e in controllers.entries) e.key: e.value.text.trim(),
-              'reason': reason,
-            });
-            if (context.mounted) {
-              Navigator.pop(context);
-            }
-          }),
-          child: const Text('Save reflection'),
+          onPressed: saving
+              ? null
+              : () => guard(context, () async {
+                  if (!controllers.values.any(
+                    (c) => c.text.trim().isNotEmpty,
+                  )) {
+                    setState(() => empty = true);
+                    return;
+                  }
+                  setState(() {
+                    saving = true;
+                    empty = false;
+                  });
+                  try {
+                    await ref.read(appProvider).repository.saveReflection(
+                      widget.day,
+                      {
+                        for (final e in controllers.entries)
+                          e.key: e.value.text.trim(),
+                        'reason': reason,
+                      },
+                      closeDay: widget.closeDayOnSave,
+                    );
+                    if (context.mounted) {
+                      Navigator.pop(context, true);
+                    }
+                  } finally {
+                    if (mounted) setState(() => saving = false);
+                  }
+                }),
+          child: Text(
+            saving
+                ? 'Saving…'
+                : widget.closeDayOnSave
+                ? 'Save reflection and close day'
+                : 'Save reflection',
+          ),
         ),
       ],
     ),

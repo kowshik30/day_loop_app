@@ -7,6 +7,7 @@ import '../../shared/widgets/common.dart';
 import '../../core/backup/backup_service.dart';
 import '../../core/export/export_screen.dart';
 import '../recurring_tasks/recurring_screen.dart';
+import 'notification_diagnostics_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key, this.setup = false});
@@ -302,7 +303,34 @@ class SettingsScreen extends ConsumerWidget {
           subtitle: const Text(
             'Friendly check-ins need Android notification permission.',
           ),
-          onTap: () => guard(context, app.notifications.requestPermission),
+          onTap: () => guard(context, () async {
+            final granted = await app.notifications.requestPermission();
+            if (!granted) {
+              if (context.mounted) {
+                showFeedback(
+                  context,
+                  'Notifications are off. You can allow them in Android settings.',
+                  action: SnackBarAction(
+                    label: 'Settings',
+                    onPressed: () => guard(
+                      context,
+                      app.notifications.openNotificationSettings,
+                    ),
+                  ),
+                );
+              }
+              return;
+            }
+            final scheduled = await app.reconcileReminders();
+            if (context.mounted) {
+              showFeedback(
+                context,
+                scheduled
+                    ? 'Notifications allowed. Enabled reminders will follow your daily schedule.'
+                    : 'Notifications allowed, but reminders need attention. Open notification diagnostics.',
+              );
+            }
+          }),
         ),
         ListTile(
           contentPadding: EdgeInsets.zero,
@@ -317,29 +345,12 @@ class SettingsScreen extends ConsumerWidget {
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.fact_check_outlined),
           title: const Text('Notification diagnostics'),
-          onTap: () => guard(context, () async {
-            final diagnostics = await app.notifications.diagnostics();
-            final logs = await app.db.objects('notification_logs');
-            if (context.mounted) {
-              await showDialog(
-                context: context,
-                builder: (c) => AlertDialog(
-                  title: const Text('Reminder health'),
-                  content: SingleChildScrollView(
-                    child: Text(
-                      '${diagnostics.entries.map((e) => '${e.key}: ${e.value}').join('\n')}\n\nRecent activity\n${logs.reversed.take(10).map((e) => '${e['at']}: ${e['event']}').join('\n')}\n\nForce-stop prevents reminders until you reopen DayLoop. Battery restrictions and Doze can delay delivery.',
-                    ),
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(c),
-                      child: const Text('Close'),
-                    ),
-                  ],
-                ),
-              );
-            }
-          }),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const NotificationDiagnosticsScreen(),
+            ),
+          ),
         ),
         ListTile(
           contentPadding: EdgeInsets.zero,
