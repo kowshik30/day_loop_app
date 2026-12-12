@@ -19,6 +19,7 @@ class MainActivity : FlutterActivity() {
     private var pendingBytes: ByteArray? = null
     private var link: String? = null
     private var platformChannel: MethodChannel? = null
+    private val sheetsAuthorization by lazy { SheetsAuthorization(this) }
     private val executor = Executors.newSingleThreadExecutor()
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
@@ -30,6 +31,24 @@ class MainActivity : FlutterActivity() {
                     "reconcile" -> executor.execute {
                         try { NotificationBridge.reconcile(this,true); runOnUiThread { result.success(null) } }
                         catch (e: Exception) { runOnUiThread { result.error("SCHEDULE", e.message, null) } }
+                    }
+                    "sheets.authorize", "sheets.clearToken", "sheets.disconnect" -> sheetsAuthorization.handle(call, result)
+                    "openUrl" -> {
+                        val url = Uri.parse(call.argument<String>("url") ?: "")
+                        require(url.scheme == "https" && url.host == "docs.google.com") { "Unsupported link" }
+                        startActivity(Intent(Intent.ACTION_VIEW, url)); result.success(null)
+                    }
+                    "focus" -> executor.execute {
+                        try {
+                            val args = android.os.Bundle().apply {
+                                putString("action",call.argument<String>("action"))
+                                putString("taskId",call.argument<String>("taskId"))
+                                putInt("minutes",call.argument<Int>("minutes") ?: 25)
+                                putString("phase",call.argument<String>("phase") ?: "focus")
+                            }
+                            val state = NotificationBridge.request(this,"focus",args)
+                            runOnUiThread { result.success(state) }
+                        } catch (error: Exception) { runOnUiThread { result.error("FOCUS",error.message,null) } }
                     }
                     "consumeLink" -> { result.success(link); link = null }
                     "notificationSettings" -> {
@@ -87,6 +106,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Activity result API is provided by FlutterActivity")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(sheetsAuthorization.activityResult(requestCode,resultCode,data))return
         if(requestCode!=7401&&requestCode!=7402)return
         val reply=pending?:return;val bytes=pendingBytes;pending=null;pendingBytes=null
         val uri=data?.data
@@ -96,7 +116,7 @@ class MainActivity : FlutterActivity() {
                 if(requestCode==7401){requireNotNull(bytes);requireNotNull(contentResolver.openOutputStream(uri,"wt")).use{it.write(bytes)};runOnUiThread{reply.success(uri.toString())}}
                 else {val text=requireNotNull(contentResolver.openInputStream(uri)).use{stream->
                     val buffer=java.io.ByteArrayOutputStream();val block=ByteArray(8192);var read=stream.read(block)
-                    while(read!=-1){if(buffer.size()+read>64*1024*1024)throw IllegalArgumentException("Backup exceeds 64 MB safety limit");buffer.write(block,0,read);read=stream.read(block)}
+                    while(read!=-1){if(buffer.size()+read>96*1024*1024)throw IllegalArgumentException("Backup exceeds 96 MB safety limit");buffer.write(block,0,read);read=stream.read(block)}
                     buffer.toString("UTF-8")
                 };runOnUiThread{reply.success(text)}}
             }catch(e:Exception){runOnUiThread{reply.error("FILE",e.message,null)}}

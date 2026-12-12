@@ -28,7 +28,15 @@ class AppState extends ChangeNotifier {
       recurrence = [],
       days = [],
       reflections = [],
-      achievements = [];
+      achievements = [],
+      inbox = [],
+      templates = [],
+      goals = [],
+      focusSessions = [],
+      weeklyReviews = [],
+      capacities = [];
+  Map<String, dynamic>? focusRuntime;
+  VoidCallback? onProductChanged;
   String? error;
   bool busy = false;
   String taskFilter = "All";
@@ -48,6 +56,7 @@ class AppState extends ChangeNotifier {
       settings.data['onboarded'] = true;
     }
     await db.put('preferences', 'settings', settings.data);
+
     await notifications.initialize();
     await refresh();
     await repository.maintenance();
@@ -63,6 +72,15 @@ class AppState extends ChangeNotifier {
     days = await db.objects('days');
     reflections = await db.objects('reflections');
     achievements = await db.objects('achievements');
+    inbox = await db.objects('inbox');
+    templates = await db.objects('day_templates');
+    goals = await db.objects('weekly_goals');
+    focusSessions = await db.objects('focus_sessions');
+    weeklyReviews = await db.objects('weekly_reviews');
+    capacities = await db.objects('daily_capacity');
+    focusRuntime = (await db.objects('focus_runtime'))
+        .where((r) => r['id'] == 'active')
+        .firstOrNull;
     final stored = await db.objects('preferences');
     settings = AppSettings(
       stored.where((e) => e['id'] == 'settings').firstOrNull,
@@ -88,6 +106,7 @@ class AppState extends ChangeNotifier {
       rethrow;
     } finally {
       busy = false;
+      onProductChanged?.call();
     }
   }
 
@@ -129,6 +148,9 @@ class AppState extends ChangeNotifier {
       }
     }
     await db.put('preferences', 'settings', settings.data);
+    if (key == 'activeDays' || key == 'weekends') {
+      await db.queueFullSync();
+    }
     await (await SharedPreferences.getInstance()).setString(
       'settingsCache',
       jsonEncode(settings.data),

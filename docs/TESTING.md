@@ -76,3 +76,35 @@ Set check-ins a few minutes ahead on a physical device with a pending task; use 
 day for the morning-planning case. Verify delivery after leaving the app normally, quiet
 hours and snooze, and verify that completing the task cancels stale pending notifications.
 Native compilation does not establish runtime SQLite or alarm-delivery correctness.
+
+
+## Version 1.1 additions (not executed during implementation)
+
+`test/growth_regression_test.dart` adds source coverage for v1 migration preservation,
+transactional native-style outbox mutations/rollback, inbox counting/conversion, independent
+template instances and Top 3 limits, goal reopening/cross-week movement, atomic weekly
+review carry-forward, projection privacy/literal text, and authenticated encrypted backups.
+These tests have been written and statically analyzed, not run.
+
+Manual device checks still required by the owner:
+
+- Migrate a populated version-1 database without reinstalling; compare tasks, immutable
+  history, checklists, settings and notifications before/after the update.
+- Add the widget, complete/reopen a task, repeat a tap, delete/reschedule in-app, and advance
+  the day. Verify counts/history and that obsolete widget actions cannot change resolved tasks.
+- Start/pause/resume/stop a timer; background/kill/reopen, reboot, change timezone, deny
+  notification/exact-alarm permissions. Confirm breaks do not add focused minutes or complete tasks.
+- Save/apply the same template twice, verify independent checklists, fill Top 3, and apply again.
+- Save a review with selected and unselected pending tasks; verify original history remains.
+- Encrypt/restore with Unicode/private text; try wrong password, modified file, malformed legacy
+  JSON, file-picker cancellation and restore confirmation cancellation. Verify no partial replacement.
+- Configure Google Cloud as documented, connect, inspect workbook types/chart/frozen headers,
+  and verify notes/reflections are absent. Toggle each privacy option on then off and sync.
+- Disconnect network mid-batch and reopen after connectivity returns. Verify stable IDs do not
+  duplicate rows, local edits during sync remain queued, and notification/widget changes sync
+  when foregrounded. Check revoked authorization, deleted spreadsheet, quota errors, and retries.
+- Restore a backup while connected; confirm uploads stop and reconnection creates a new mirror.
+- Check Today and task editor on narrow screens, large text, dark theme, empty data and many tasks.
+
+Implementation verification is limited to static Dart analysis and native Kotlin compilation.
+No unit/widget/integration tests, APK assembly, emulator launch or physical-device run was requested.

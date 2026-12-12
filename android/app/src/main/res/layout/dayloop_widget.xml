@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp" android:background="#182C3B">
+    <LinearLayout android:id="@+id/widget_header" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+        <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="DayLoop" android:textSize="20sp" android:textStyle="bold" android:textColor="#FFFFFF"/>
+        <TextView android:id="@+id/widget_add" android:layout_width="64dp" android:layout_height="48dp" android:gravity="center" android:text="+ Inbox" android:textColor="#60C99A" android:contentDescription="Quick capture in Inbox"/>
+    </LinearLayout>
+    <TextView android:id="@+id/widget_progress" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#A5B6AE" android:textSize="13sp"/>
+    <ProgressBar android:id="@+id/widget_bar" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="8dp" android:layout_marginTop="8dp" android:progressTint="#60C99A"/>
+    <TextView android:id="@+id/widget_task1" android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical" android:maxLines="2" android:ellipsize="end" android:textColor="#FFFFFF" android:textSize="14sp"/>
+    <TextView android:id="@+id/widget_task2" android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical" android:maxLines="2" android:ellipsize="end" android:textColor="#FFFFFF" android:textSize="14sp"/>
+    <TextView android:id="@+id/widget_task3" android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical" android:maxLines="2" android:ellipsize="end" android:textColor="#FFFFFF" android:textSize="14sp"/>
+</LinearLayout>

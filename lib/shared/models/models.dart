@@ -55,6 +55,9 @@ class Task {
     this.deleted = false,
     this.subtasks = const [],
     this.checklist,
+    this.estimatedMinutes,
+    this.goalId,
+    this.inboxId,
   });
   final String id,
       title,
@@ -68,6 +71,8 @@ class Task {
       updated;
   final bool top, deleted;
   final int rank;
+  final int? estimatedMinutes;
+  final String? goalId, inboxId;
   final String? completed, source, recurrenceId, occurrence, movedTo;
   final List<Map<String, dynamic>> subtasks;
   final Map<String, dynamic>? checklist;
@@ -93,6 +98,9 @@ class Task {
     'deleted': deleted,
     'subtasks': subtasks,
     'checklist': checklist,
+    'estimatedMinutes': estimatedMinutes,
+    'goalId': goalId,
+    'inboxId': inboxId,
   };
   factory Task.fromMap(Map<String, dynamic> m) => Task(
     id: m['id'],
@@ -116,6 +124,9 @@ class Task {
     subtasks: (m['subtasks'] as List? ?? [])
         .map((e) => Map<String, dynamic>.from(e))
         .toList(),
+    estimatedMinutes: m['estimatedMinutes'] as int?,
+    goalId: m['goalId'] as String?,
+    inboxId: m['inboxId'] as String?,
     checklist: m['checklist'] == null
         ? null
         : Map<String, dynamic>.from(m['checklist']),
@@ -200,3 +211,20 @@ class DaySummary {
       ? 'In progress'
       : 'Missed';
 }
+
+DateTime weekStart(DateTime date) =>
+    DateTime(date.year, date.month, date.day - date.weekday + 1);
+bool goalContains(Map<String, dynamic> goal, String day) =>
+    day.compareTo(goal['week'] as String) >= 0 &&
+    day.compareTo(
+          dayKey(DateTime.parse(goal['week']).add(const Duration(days: 6))),
+        ) <=
+        0;
+int goalProgress(Map<String, dynamic> goal, List<Task> tasks) => tasks
+    .where(
+      (t) =>
+          t.goalId == goal['id'] &&
+          t.status == 'completed' &&
+          goalContains(goal, t.day),
+    )
+    .length;

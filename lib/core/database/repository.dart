@@ -21,7 +21,15 @@ class Repository {
             3) {
       throw StateError('Choose up to three daily priorities.');
     }
+    final goal = app.goals.where((g) => g['id'] == task.goalId).firstOrNull;
+    if (task.estimatedMinutes != null &&
+        (task.estimatedMinutes! < 1 || task.estimatedMinutes! > 1440)) {
+      throw StateError('Estimate must be 1–1440 minutes.');
+    }
     var next = task.copy({
+      'goalId': goal != null && goalContains(goal, task.day)
+          ? goal['id']
+          : null,
       'created': previous?.created ?? timestamp,
       'updated': timestamp,
     });
@@ -43,6 +51,18 @@ class Repository {
         });
       }
       await app.db.writeTask(next);
+      if (next.inboxId != null) {
+        final item = app.inbox
+            .where((i) => i['id'] == next.inboxId)
+            .firstOrNull;
+        if (item != null) {
+          await app.db.put('inbox', item['id'], {
+            ...item,
+            'convertedTaskId': next.id,
+            'updated': timestamp,
+          });
+        }
+      }
       await app.db.event(next, editing ? 'edited' : 'created');
       final record =
           app.days.where((d) => d['id'] == next.day).firstOrNull ??
@@ -102,6 +122,11 @@ class Repository {
     task.copy({
       'id': uuid.v4(),
       'day': date,
+      'goalId':
+          app.goals.any((g) => g['id'] == task.goalId && goalContains(g, date))
+          ? task.goalId
+          : null,
+      'inboxId': null,
       'status': 'pending',
       'completed': null,
       'source': task.id,
@@ -136,6 +161,10 @@ class Repository {
     final next = task.copy({
       'id': uuid.v4(),
       'day': date,
+      'goalId':
+          app.goals.any((g) => g['id'] == task.goalId && goalContains(g, date))
+          ? task.goalId
+          : null,
       'source': task.id,
       'occurrence': null,
       'recurrenceId': null,
@@ -150,6 +179,39 @@ class Repository {
       await app.db.event(next, 'carried_forward');
     });
   }
+
+  Future<void> completeWeeklyReview(
+    String week,
+    Map<String, dynamic> review,
+    Set<String> carryIds,
+  ) => app.run(
+    () => app.db.transaction(() async {
+      final start = weekStart(DateTime.parse(week));
+      final end = dayKey(DateTime(start.year, start.month, start.day + 7));
+      for (final id in carryIds) {
+        final row = (await app.db.objects('tasks'))
+            .where((t) => t['id'] == id)
+            .firstOrNull;
+        if (row == null) {
+          throw StateError('A selected task is no longer available.');
+        }
+        final task = Task.fromMap(row);
+        if (task.deleted ||
+            !task.pending ||
+            task.day.compareTo(dayKey(start)) < 0 ||
+            task.day.compareTo(end) >= 0) {
+          throw StateError(
+            'A selected task has changed. Please review it again.',
+          );
+        }
+        await _move(task, end);
+      }
+      await app.db.put('weekly_reviews', dayKey(start), {
+        ...review,
+        'updated': timestamp,
+      });
+    }),
+  );
 
   Future<void> skip(String day, bool value) => app.run(
     () => app.db.put('days', day, {
@@ -254,6 +316,8 @@ class Repository {
                   'completed': null,
                   'top': false,
                   'source': null,
+                  'goalId': null,
+                  'inboxId': null,
                   'subtasks': (template['task']['subtasks'] as List? ?? [])
                       .map(
                         (e) => {...Map<String, dynamic>.from(e), 'done': false},
@@ -303,10 +367,12 @@ class Repository {
           }
           cursor = DateTime(cursor.year, cursor.month, cursor.day + 1);
         }
-        await app.db.put('recurrence', template['id'], {
-          ...template,
-          'generatedThrough': todayKey,
-        });
+        if (template['generatedThrough'] != todayKey) {
+          await app.db.put('recurrence', template['id'], {
+            ...template,
+            'generatedThrough': todayKey,
+          });
+        }
       }
       if (app.settings.flag('autoCarry')) {
         for (final task in app.tasks.where(

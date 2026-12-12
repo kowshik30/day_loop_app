@@ -3,13 +3,17 @@
 **Small steps. Better days. A better you.**
 
 An Android-only, offline-first Flutter daily accountability app. No login, backend, ads,
-tracking, mandatory internet connection or external AI services.
+tracking, mandatory internet connection or external AI services. Optional Google Sheets
+sync asks for Google authorization only when you connect it.
 
 Today, Calendar, Smart Lists, Insights and Settings are the five main tabs. The application
 includes task planning and historical outcomes, Top 3 focus, priorities/categories,
 subtasks, recurrence, carry-forward, independent reusable checklists, Focus Mode,
 reflections, streaks/achievements, native state-aware reminders, PDF/XLSX reports and local
-backup/restore. First launch opens onboarding; returning launches open Today.
+encrypted backup/restore. Quick Capture, day templates, a native focus timer, weekly goals,
+workload planning, weekly reviews and an Android home widget are available through the
+existing screens. First launch opens onboarding; returning launches open Today.
+See [feature guide](docs/FEATURES.md) and [Google Sheets setup](docs/GOOGLE_SHEETS.md).
 
 ## Setup
 
@@ -43,7 +47,8 @@ The Drift schema is defined in `lib/core/database/database.dart`; JSON payloads 
 subtasks, list items and immutable task checklist snapshots. Indexed relational task fields
 support native background queries. No generated database files or build_runner step is needed.
 
-All data stays in application-private SQLite/preferences. Planned local dates are retained;
+Local data stays in application-private SQLite/preferences. If you opt into Google Sheets,
+a selected subset is also copied to your private spreadsheet. Planned local dates are retained;
 event timestamps are UTC. See [implementation policies](docs/IMPLEMENTATION.md),
 [notification setup and limitations](docs/NOTIFICATIONS.md), [export/backup behavior](docs/EXPORTS.md),
 [verification instructions](docs/TESTING.md) and [dependency licensing](docs/DEPENDENCIES.md).

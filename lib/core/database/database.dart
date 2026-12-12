@@ -21,7 +21,7 @@ class DayLoopDatabase extends GeneratedDatabase {
       );
   DayLoopDatabase.executor(super.executor);
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
   @override
   Iterable<TableInfo<Table, Object?>> get allTables => const [];
   @override
@@ -48,13 +48,15 @@ class DayLoopDatabase extends GeneratedDatabase {
       for (final sql in schema) {
         await customStatement(sql);
       }
+      await _installV2();
       for (final name in defaultCategories) {
         await put('categories', name, {'name': name});
       }
     },
     onUpgrade: (m, from, to) async {
-      // Future schema versions must add explicit non-destructive migration steps.
-      if (from != to) {
+      if (from == 1 && to == 2) {
+        await transaction(_installV2);
+      } else if (from != to) {
         throw StateError('Unsupported database migration $from → $to');
       }
     },
@@ -78,9 +80,84 @@ class DayLoopDatabase extends GeneratedDatabase {
     'notification_records',
     'notification_logs',
     'checklist_snapshots',
+    ...newProductTables,
   ];
+  static const newProductTables = [
+    'inbox',
+    'day_templates',
+    'weekly_goals',
+    'focus_sessions',
+    'weekly_reviews',
+    'daily_capacity',
+  ];
+  static const productTables = [
+    'tasks',
+    'history',
+    'categories',
+    'lists',
+    'recurrence',
+    'days',
+    'reflections',
+    'achievements',
+    'checklist_snapshots',
+    ...newProductTables,
+  ];
+  static const allObjectTables = [
+    ...backupTables,
+    'focus_runtime',
+    'sync_state',
+  ];
+
+  Future<void> _installV2() async {
+    for (final name in [...newProductTables, 'focus_runtime', 'sync_state']) {
+      await customStatement(
+        'CREATE TABLE IF NOT EXISTS $name (id TEXT PRIMARY KEY, data TEXT NOT NULL)',
+      );
+    }
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS sync_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, entity TEXT NOT NULL, entity_id TEXT NOT NULL, operation TEXT NOT NULL, data TEXT NOT NULL)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS sync_outbox_entity ON sync_outbox(entity,entity_id,seq)',
+    );
+    for (final name in productTables) {
+      for (final entry in {
+        'insert': 'NEW',
+        'update': 'NEW',
+        'delete': 'OLD',
+      }.entries) {
+        final op = entry.key == 'delete' ? 'delete' : 'upsert';
+        await customStatement(
+          "CREATE TRIGGER IF NOT EXISTS sync_${name}_${entry.key} AFTER ${entry.key.toUpperCase()} ON $name BEGIN INSERT INTO sync_outbox(entity,entity_id,operation,data) VALUES ('$name',${entry.value}.id,'$op',${entry.value}.data); END",
+        );
+      }
+      await customStatement(
+        "INSERT INTO sync_outbox(entity,entity_id,operation,data) SELECT '$name',id,'upsert',data FROM $name",
+      );
+    }
+    final dataset = await customSelect(
+      "SELECT id FROM preferences WHERE id='dataset'",
+    ).get();
+    if (dataset.isEmpty) {
+      await put('preferences', 'dataset', {'uuid': uuid.v4()});
+    }
+  }
+
+  Future<int> outboxRevision() async => (await customSelect(
+    'SELECT COALESCE(MAX(seq),0) AS revision FROM sync_outbox',
+  ).getSingle()).read<int>('revision');
+  Future<void> queueFullSync() async {
+    await transaction(() async {
+      for (final table in productTables) {
+        await customStatement(
+          "INSERT INTO sync_outbox(entity,entity_id,operation,data) SELECT '$table',id,'upsert',data FROM $table",
+        );
+      }
+    });
+  }
+
   Future<List<Map<String, dynamic>>> rows(String table) async {
-    if (!backupTables.contains(table)) {
+    if (!allObjectTables.contains(table)) {
       throw ArgumentError('Unknown table');
     }
     return (await customSelect(
@@ -93,7 +170,7 @@ class DayLoopDatabase extends GeneratedDatabase {
           .map((r) => {...objectJson(r['data'] as String), 'id': r['id']})
           .toList();
   Future<void> put(String table, String id, Map<String, dynamic> data) async {
-    if (!backupTables.contains(table) ||
+    if (!allObjectTables.contains(table) ||
         table == 'tasks' ||
         table == 'history') {
       throw ArgumentError('Unsupported object table');
@@ -105,7 +182,7 @@ class DayLoopDatabase extends GeneratedDatabase {
   }
 
   Future<void> remove(String table, String id) async {
-    if (!backupTables.contains(table)) {
+    if (!allObjectTables.contains(table)) {
       throw ArgumentError('Unknown table');
     }
     await customStatement('DELETE FROM $table WHERE id=?', [id]);

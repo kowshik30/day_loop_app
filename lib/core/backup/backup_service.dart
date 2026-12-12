@@ -1,5 +1,8 @@
 import 'dart:convert';
-import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+
+import 'encrypted_backup.dart';
 
 import '../database/database.dart';
 import '../notifications/notification_scheduler.dart';
@@ -9,7 +12,7 @@ import '../../shared/providers/app_state.dart';
 class BackupService {
   BackupService(this.app);
   final AppState app;
-  Future<bool> backup() async {
+  Future<bool> backup(String password) async {
     final tables = <String, dynamic>{};
     await app.db.transaction(() async {
       for (final name in DayLoopDatabase.backupTables) {
@@ -20,7 +23,7 @@ class BackupService {
       utf8.encode(
         jsonEncode({
           'format': 'dayloop-backup',
-          'schema': 1,
+          'schema': 2,
           'created': timestamp,
           'tables': tables,
         }),
@@ -29,29 +32,55 @@ class BackupService {
     final result = await NotificationScheduler.channel.invokeMethod<String>(
       'saveFile',
       {
-        'name': 'DayLoop_Backup_$todayKey.json',
-        'mime': 'application/json',
-        'bytes': bytes,
+        'name': 'DayLoop_Backup_$todayKey.dayloop',
+        'mime': 'application/octet-stream',
+        'bytes': await compute(encryptBackup, {
+          'plain': bytes,
+          'password': password,
+        }),
       },
     );
     return result != null;
   }
 
-  Future<Map<String, dynamic>?> chooseRestore() async {
+  Future<Map<String, dynamic>?> chooseRestore({
+    Future<String?> Function()? password,
+  }) async {
     final text = await NotificationScheduler.channel.invokeMethod<String>(
       'readBackup',
     );
     if (text == null) {
       return null;
     }
-    final data = objectJson(text);
+    if (utf8.encode(text).length > 96 * 1024 * 1024) {
+      throw const FormatException('Backup file is too large.');
+    }
+    var data = objectJson(text);
+    if (data['format'] != backupMagic &&
+        utf8.encode(text).length > 64 * 1024 * 1024) {
+      throw const FormatException('Backup exceeds the 64 MB limit.');
+    }
+    if (data['format'] == backupMagic) {
+      final secret = await password?.call();
+      if (secret == null) return null;
+      data = objectJson(
+        await compute(decryptBackup, {'envelope': data, 'password': secret}),
+      );
+    }
+    if (data['schema'] == 1) {
+      final tables = Map<String, dynamic>.from(data['tables'] as Map);
+      for (final table in DayLoopDatabase.newProductTables) {
+        tables[table] = <dynamic>[];
+      }
+      data = {...data, 'schema': 2, 'tables': tables};
+    }
     validate(data);
     return data;
   }
 
   static void validate(Map<String, dynamic> data) {
     if (data['format'] != 'dayloop-backup' ||
-        data['schema'] != 1 ||
+        ![1, 2].contains(data['schema']) ||
         data['tables'] is! Map) {
       throw const FormatException('This is not a supported DayLoop backup.');
     }
@@ -65,6 +94,10 @@ class BackupService {
       throw const FormatException('Missing categories or settings');
     }
     for (final name in DayLoopDatabase.backupTables) {
+      if (data['schema'] == 1 &&
+          DayLoopDatabase.newProductTables.contains(name)) {
+        continue;
+      }
       if (tables[name] is! List) {
         throw FormatException('Missing table $name');
       }
@@ -78,6 +111,53 @@ class BackupService {
           throw FormatException('Invalid $name row');
         }
         final obj = objectJson(row['data']);
+        if (DayLoopDatabase.newProductTables.contains(name)) {
+          if (name == 'inbox' &&
+              (obj['title'] is! String || obj['created'] is! String)) {
+            throw const FormatException('Invalid inbox item');
+          }
+          if (name == 'day_templates') {
+            if (obj['title'] is! String || obj['tasks'] is! List) {
+              throw const FormatException('Invalid day template');
+            }
+            for (final seed in obj['tasks']) {
+              Task.fromMap(Map<String, dynamic>.from(seed));
+            }
+          }
+          if (name == 'weekly_goals') {
+            _validateDay(obj['week']);
+            if (obj['title'] is! String ||
+                obj['target'] is! int ||
+                obj['target'] < 1) {
+              throw const FormatException('Invalid goal');
+            }
+          }
+          if (name == 'focus_sessions') {
+            _validateDay(obj['day']);
+            if (obj['focusedSeconds'] is! int ||
+                obj['focusedSeconds'] < 0 ||
+                ![
+                  'running',
+                  'paused',
+                  'completed',
+                  'stopped',
+                  'interrupted',
+                ].contains(obj['status'])) {
+              throw const FormatException('Invalid focus session');
+            }
+          }
+          if (name == 'daily_capacity' &&
+              (obj['minutes'] is! int ||
+                  obj['minutes'] < 1 ||
+                  obj['minutes'] > 1440)) {
+            throw const FormatException('Invalid capacity');
+          }
+          if (name == 'weekly_reviews' &&
+              (obj['priorities'] is! List ||
+                  (obj['priorities'] as List).any((p) => p is! String))) {
+            throw const FormatException('Invalid weekly review');
+          }
+        }
         if (name == 'categories' &&
             (obj['name'] is! String ||
                 (obj['name'] as String).trim().isEmpty)) {
@@ -162,6 +242,8 @@ class BackupService {
               t.day != row['day'] ||
               t.status != row['status'] ||
               t.title.trim().isEmpty ||
+              (t.estimatedMinutes != null &&
+                  (t.estimatedMinutes! < 1 || t.estimatedMinutes! > 1440)) ||
               ![
                 'pending',
                 'completed',
@@ -270,9 +352,12 @@ class BackupService {
     final tables = Map<String, dynamic>.from(data['tables']);
     await app.run(() async {
       await app.db.transaction(() async {
+        await app.db.customStatement('DELETE FROM focus_runtime');
+        await app.db.customStatement('DELETE FROM sync_state');
+        await app.db.customStatement('DELETE FROM sync_outbox');
         for (final name in DayLoopDatabase.backupTables) {
           await app.db.customStatement('DELETE FROM $name');
-          for (final row in tables[name]) {
+          for (final row in tables[name] ?? []) {
             if (name == 'tasks') {
               await app.db.writeTask(Task.fromMap(objectJson(row['data'])));
             } else if (name == 'history') {
@@ -281,12 +366,25 @@ class BackupService {
                 [row['id'], row['task_id'], row['at'], row['data']],
               );
             } else {
-              await app.db.put(name, row['id'], objectJson(row['data']));
+              var object = objectJson(row['data']);
+              if (name == 'focus_sessions' &&
+                  ['running', 'paused'].contains(object['status'])) {
+                object = {...object, 'status': 'interrupted'};
+              }
+              await app.db.put(name, row['id'], object);
             }
           }
         }
       });
     });
+    await app.db.put('sync_state', 'connection', {
+      'enabled': false,
+      'restoreRequiresNewSheet': true,
+    });
+    if ((await app.db.objects('preferences'))
+        .every((p) => p['id'] != 'dataset')) {
+      await app.db.put('preferences', 'dataset', {'uuid': uuid.v4()});
+    }
     await app.repository.maintenance();
   }
 }

@@ -15,14 +15,14 @@ void main() {
       await tester.tap(skip);
       await tester.pumpAndSettle();
     }
-    await tester.tap(find.text('New intention'));
+    await tester.tap(find.text('Add task'));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byType(TextFormField).first,
       'A meaningful small step',
     );
-    await tester.ensureVisible(find.text('Save intention'));
-    await tester.tap(find.text('Save intention'));
+    await tester.ensureVisible(find.text('Save task'));
+    await tester.tap(find.text('Save task'));
     await tester.pumpAndSettle();
     expect(find.text('A meaningful small step'), findsWidgets);
     await tester.tap(find.text('Calendar'));

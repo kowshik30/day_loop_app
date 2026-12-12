@@ -23,22 +23,30 @@ object NotificationBridge {
     const val FINISHED = 2
 
     fun reconcile(context: Context, clearDisplayed: Boolean = false) {
+        request(context,"reconcile",Bundle().apply { putBoolean("clearDisplayed",clearDisplayed) })
+    }
+
+    fun request(context: Context, command: String, arguments: Bundle = Bundle()): String? {
         check(Looper.myLooper() != Looper.getMainLooper()) {
             "Reminder reconciliation must run off the main thread"
         }
         val appContext = context.applicationContext
         // WorkManager is initialized in the default app process, never :reminders.
-        val work = PeriodicWorkRequestBuilder<ReconcileWorker>(6, TimeUnit.HOURS).build()
-        WorkManager.getInstance(appContext).enqueueUniquePeriodicWork(
-            "dayloop-reconcile", ExistingPeriodicWorkPolicy.KEEP, work
-        )
+        if (command == "reconcile") {
+            val work = PeriodicWorkRequestBuilder<ReconcileWorker>(6, TimeUnit.HOURS).build()
+            WorkManager.getInstance(appContext).enqueueUniquePeriodicWork(
+                "dayloop-reconcile", ExistingPeriodicWorkPolicy.KEEP, work
+            )
+        }
 
         val finished = CountDownLatch(1)
         val failure = AtomicReference<String?>(null)
+        val payload = AtomicReference<String?>(null)
         val reply = Messenger(object : Handler(Looper.getMainLooper()) {
             override fun handleMessage(message: Message) {
                 if (message.what == FINISHED) {
                     failure.set(message.data.getString("error"))
+                    payload.set(message.data.getString("payload"))
                     finished.countDown()
                 } else {
                     super.handleMessage(message)
@@ -50,7 +58,7 @@ object NotificationBridge {
                 try {
                     val request = Message.obtain(null, RECONCILE).apply {
                         replyTo = reply
-                        data = Bundle().apply { putBoolean("clearDisplayed", clearDisplayed) }
+                        data = Bundle(arguments).apply { putString("command",command) }
                     }
                     Messenger(binder).send(request)
                 } catch (error: Exception) {
@@ -73,6 +81,7 @@ object NotificationBridge {
         try {
             check(finished.await(45, TimeUnit.SECONDS)) { "Reminder reconciliation timed out" }
             failure.get()?.let { throw IllegalStateException(it) }
+            return payload.get()
         } finally {
             appContext.unbindService(connection)
         }

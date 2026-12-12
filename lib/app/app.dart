@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../shared/providers/app_state.dart';
+import '../core/sync/sheets_sync.dart';
+import '../features/inbox/inbox_screen.dart';
+import '../features/focus/focus_screen.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/today/today_screen.dart';
 import '../features/today/task_editor.dart';
@@ -66,6 +69,7 @@ class _HomeState extends ConsumerState<HomeShell> with WidgetsBindingObserver {
     ref.read(appProvider).notifications.onLinkAvailable = _checkLink;
     WidgetsBinding.instance.addPostFrameCallback((_) => _resume());
     _scheduleRollover();
+    ref.read(sheetsSyncProvider).resume();
   }
 
   void _scheduleRollover() {
@@ -102,6 +106,13 @@ class _HomeState extends ConsumerState<HomeShell> with WidgetsBindingObserver {
       return;
     }
     switch (link) {
+      case 'capture':
+        await quickCapture(context, ref);
+      case 'focus':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const FocusScreen()),
+        );
       case 'create':
         await editTask(context);
       case 'reflection':
@@ -125,12 +136,16 @@ class _HomeState extends ConsumerState<HomeShell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _resume();
       _scheduleRollover();
+      ref.read(sheetsSyncProvider).resume();
+    } else {
+      ref.read(sheetsSyncProvider).pause();
     }
   }
 
   @override
   void dispose() {
     rollover?.cancel();
+    ref.read(sheetsSyncProvider).pause();
     ref.read(appProvider).notifications.onLinkAvailable = null;
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

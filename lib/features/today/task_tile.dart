@@ -6,11 +6,18 @@ import '../../shared/providers/app_state.dart';
 import '../../shared/widgets/common.dart';
 import '../smart_lists/focus_screen.dart';
 import 'task_editor.dart';
+import '../focus/focus_screen.dart' as focus;
 
 class TaskTile extends ConsumerWidget {
-  const TaskTile(this.task, {super.key, this.historical = false});
+  const TaskTile(
+    this.task, {
+    super.key,
+    this.historical = false,
+    this.details = false,
+  });
   final Task task;
   final bool historical;
+  final bool details;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final app = ref.watch(appProvider);
@@ -33,7 +40,7 @@ class TaskTile extends ConsumerWidget {
                       if (context.mounted) {
                         showFeedback(
                           context,
-                          v ? 'A small win. Well done.' : 'Intention reopened',
+                          v ? 'A small win. Well done.' : 'Task reopened',
                           action: SnackBarAction(
                             label: 'Undo',
                             onPressed: () => guard(
@@ -46,6 +53,14 @@ class TaskTile extends ConsumerWidget {
                     })
                   : null,
             ),
+            onTap: details
+                ? null
+                : () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => TaskDetailsScreen(task.id),
+                    ),
+                  ),
             title: Text(
               task.title,
               style: TextStyle(
@@ -190,13 +205,15 @@ class TaskTile extends ConsumerWidget {
               ],
             ),
           ),
-          if (task.description.isNotEmpty ||
-              task.notes.isNotEmpty ||
-              task.completed != null ||
-              task.movedTo != null ||
-              task.subtasks.isNotEmpty ||
-              task.checklist != null)
+          if (details &&
+              (task.description.isNotEmpty ||
+                  task.notes.isNotEmpty ||
+                  task.completed != null ||
+                  task.movedTo != null ||
+                  task.subtasks.isNotEmpty ||
+                  task.checklist != null))
             ExpansionTile(
+              initiallyExpanded: true,
               title: const Text('Details', style: TextStyle(fontSize: 13)),
               childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               children: [
@@ -249,6 +266,68 @@ class TaskTile extends ConsumerWidget {
                   ),
               ],
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class TaskDetailsScreen extends ConsumerWidget {
+  const TaskDetailsScreen(this.id, {super.key});
+  final String id;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final app = ref.watch(appProvider);
+    final task = app.tasks.where((t) => t.id == id).firstOrNull;
+    if (task == null) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const EmptyState(
+          'Task unavailable',
+          'This task may have been removed.',
+        ),
+      );
+    }
+    final goal = app.goals.where((g) => g['id'] == task.goalId).firstOrNull;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Task details')),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          TaskTile(task, details: true),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.calendar_today_outlined),
+            title: Text(friendlyDate(task.day)),
+          ),
+          if (task.estimatedMinutes != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.schedule),
+              title: Text('${task.estimatedMinutes} estimated minutes'),
+            ),
+          if (goal != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.flag_outlined),
+              title: Text(goal['title']),
+            ),
+          if (task.pending) ...[
+            FilledButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => focus.FocusScreen(taskId: task.id),
+                ),
+              ),
+              icon: const Icon(Icons.timer_outlined),
+              label: const Text('Start focus timer'),
+            ),
+            TextButton(
+              onPressed: () => editTask(context, task: task),
+              child: const Text('Edit task'),
+            ),
+          ],
         ],
       ),
     );

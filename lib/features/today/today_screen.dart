@@ -2,15 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-import '../../core/utilities/analytics.dart';
 import '../../shared/models/models.dart';
 import '../../shared/providers/app_state.dart';
 import '../../shared/widgets/common.dart';
-import '../reflections/reflection_screen.dart';
+import '../inbox/inbox_screen.dart';
+import '../day_templates/templates_screen.dart';
+import '../focus/focus_screen.dart';
 import '../settings/notification_diagnostics_screen.dart';
-import 'task_editor.dart';
+import '../reflections/reflection_screen.dart';
 import 'task_tile.dart';
+import 'task_editor.dart';
 import 'day_closure_sheet.dart';
+import 'workload.dart';
 
 class TodayScreen extends ConsumerStatefulWidget {
   const TodayScreen({super.key});
@@ -19,51 +22,34 @@ class TodayScreen extends ConsumerStatefulWidget {
 }
 
 class _TodayState extends ConsumerState<TodayScreen> {
-  String search = '', filter = 'All', sort = 'My order';
+  String search = '', sort = 'My order';
+  bool tools = false;
   @override
   Widget build(BuildContext context) {
-    final app = ref.watch(appProvider);
-    filter = app.taskFilter;
-    final summary = app.summary(todayKey);
-    final hour = DateTime.now().hour;
-    final greeting = hour < 12
-        ? 'Good morning'
-        : hour < 17
-        ? 'Good afternoon'
-        : hour < 21
-        ? 'Good evening'
-        : 'Time to unwind';
-    final analytics = Analytics(app.tasks, app.days, app.settings);
-    final messages = hour < 12
-        ? [
-            'Start with intention. Make today meaningful.',
-            'A small beginning can shape a beautiful day.',
-          ]
-        : hour < 17
-        ? [
-            'Keep your momentum. Every small action counts.',
-            'One step at a time is still moving forward.',
-          ]
-        : hour < 21
-        ? [
-            'Finish what matters. Progress is better than perfection.',
-            'There is still room for one meaningful step.',
-          ]
-        : [
-            'Celebrate how far you’ve come today.',
-            'Give yourself credit for showing up.',
-          ];
-    final message = summary.skipped
+    final app = ref.watch(appProvider),
+        summary = ref.watch(appProvider).summary(todayKey);
+    final hour = DateTime.now().hour,
+        greeting = DateTime.now().hour < 12
+            ? 'Good morning'
+            : DateTime.now().hour < 17
+            ? 'Good afternoon'
+            : DateTime.now().hour < 21
+            ? 'Good evening'
+            : 'Time to unwind';
+    final motivation = summary.skipped
         ? 'Rest is also part of growth.'
         : summary.perfect
-        ? 'You showed up for yourself today. Be proud of your progress.'
-        : messages[DateTime.now().day % messages.length];
-    var tasks = app
+        ? 'You showed up for yourself today.'
+        : hour < 12
+        ? 'One small step is a good beginning.'
+        : 'Progress is better than perfection.';
+    final filter = app.taskFilter;
+    final tasks = app
         .forDay(todayKey)
         .where(
           (t) =>
               !t.deleted &&
-              ('${t.title} ${t.category} ${t.notes}').toLowerCase().contains(
+              '${t.title} ${t.category} ${t.notes}'.toLowerCase().contains(
                 search.toLowerCase(),
               ) &&
               (filter == 'All' ||
@@ -72,59 +58,97 @@ class _TodayState extends ConsumerState<TodayScreen> {
                   t.priority == filter),
         )
         .toList();
-    if (sort == 'Priority') {
-      tasks.sort(
-        (a, b) =>
-            priorityPoints(b.priority).compareTo(priorityPoints(a.priority)),
-      );
-    }
-    if (sort == 'Title') {
-      tasks.sort((a, b) => a.title.compareTo(b.title));
-    }
+    tasks.sort((a, b) {
+      final top = (b.top ? 1 : 0) - (a.top ? 1 : 0);
+      if (top != 0) return top;
+      if (sort == 'Priority') {
+        return priorityPoints(b.priority).compareTo(priorityPoints(a.priority));
+      }
+      if (sort == 'Title') return a.title.compareTo(b.title);
+      return a.rank.compareTo(b.rank);
+    });
+    final unread = app.inbox
+        .where((i) => i['archived'] != true && i['convertedTaskId'] == null)
+        .length;
+    final workload = workloadLabel(app, todayKey);
     return Scaffold(
       appBar: AppBar(
         title: const Text(
           'DayLoop',
-          style: TextStyle(fontWeight: FontWeight.w700),
+          style: TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
           IconButton(
-            tooltip: 'Daily reflection',
-            icon: const Icon(Icons.auto_stories_outlined),
+            tooltip: 'Inbox',
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => ReflectionScreen(todayKey)),
+              MaterialPageRoute(builder: (_) => const InboxScreen()),
+            ),
+            icon: Badge(
+              isLabelVisible: unread > 0,
+              label: Text('$unread'),
+              child: const Icon(Icons.inbox_outlined),
             ),
           ),
           PopupMenuButton<String>(
+            tooltip: 'Day options',
             onSelected: (v) => guard(context, () async {
-              if (v == 'skip') {
-                await app.repository.skip(todayKey, !summary.skipped);
-              }
-              if (v == 'closure' && context.mounted) {
-                await _closure(context, app);
-              }
-              if (v == 'carry') {
-                for (final t
-                    in app.tasks
-                        .where(
-                          (t) => t.pending && t.day.compareTo(todayKey) < 0,
-                        )
-                        .toList()) {
-                  await app.repository.move(t, todayKey);
-                }
+              switch (v) {
+                case 'template':
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const TemplatesScreen()),
+                  );
+                case 'capacity':
+                  await configureCapacity(context, app, todayKey);
+                case 'focus':
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const FocusScreen()),
+                  );
+                case 'reflection':
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ReflectionScreen(todayKey),
+                    ),
+                  );
+                case 'closure':
+                  await _closure(context, app);
+                case 'skip':
+                  await app.repository.skip(todayKey, !summary.skipped);
+                case 'carry':
+                  for (final t
+                      in app.tasks
+                          .where(
+                            (t) => t.pending && t.day.compareTo(todayKey) < 0,
+                          )
+                          .toList()) {
+                    await app.repository.move(t, todayKey);
+                  }
               }
             }),
             itemBuilder: (_) => [
-              PopupMenuItem(
-                value: 'skip',
-                child: Text(
-                  summary.skipped ? 'Resume today' : 'Skip today intentionally',
-                ),
+              const PopupMenuItem(
+                value: 'template',
+                child: Text('Use a day template'),
+              ),
+              const PopupMenuItem(
+                value: 'capacity',
+                child: Text('Set available time'),
+              ),
+              const PopupMenuItem(value: 'focus', child: Text('Focus timer')),
+              const PopupMenuItem(
+                value: 'reflection',
+                child: Text('Daily reflection'),
               ),
               const PopupMenuItem(
                 value: 'closure',
                 child: Text('Close my day'),
+              ),
+              PopupMenuItem(
+                value: 'skip',
+                child: Text(summary.skipped ? 'Resume today' : 'Skip today'),
               ),
               const PopupMenuItem(
                 value: 'carry',
@@ -137,38 +161,32 @@ class _TodayState extends ConsumerState<TodayScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => editTask(context),
         icon: const Icon(Icons.add),
-        label: const Text('New intention'),
+        label: const Text('Add task'),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 100),
         children: [
           Text(
-            DateFormat('EEEE, d MMMM').format(DateTime.now()).toUpperCase(),
-            style: TextStyle(
-              letterSpacing: 1.5,
-              color: Theme.of(context).colorScheme.primary,
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-            ),
+            DateFormat('EEEE, d MMMM').format(DateTime.now()),
+            style: Theme.of(context).textTheme.bodyMedium,
           ),
           const SizedBox(height: 8),
           Text(
             '$greeting.',
             style: Theme.of(context).textTheme.headlineLarge
-                ?.copyWith(fontWeight: FontWeight.w700),
+                ?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
-          Text(message, style: Theme.of(context).textTheme.bodyLarge),
-          const SizedBox(height: 18),
+          Text(motivation),
+          const SizedBox(height: 20),
           if (app.error?.contains('reminder reconciliation') == true)
             Card(
               child: ListTile(
                 leading: const Icon(Icons.notifications_paused_outlined),
                 title: const Text('Reminders need attention'),
                 subtitle: const Text(
-                  'Your tasks are saved. Check notification diagnostics to restore reminders.',
+                  'Your tasks are saved. Tap to check reminders.',
                 ),
-                trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(
@@ -179,138 +197,86 @@ class _TodayState extends ConsumerState<TodayScreen> {
             ),
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(18),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Your day, taking shape',
-                              style: Theme.of(context).textTheme.titleLarge
-                                  ?.copyWith(fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              summary.skipped
-                                  ? 'A little space to rest'
-                                  : '${summary.completed} small wins. Keep growing.',
-                            ),
-                            const SizedBox(height: 12),
-                            Chip(
-                              avatar: const Icon(
-                                Icons.local_fire_department_outlined,
-                                size: 18,
-                              ),
-                              label: Text(
-                                '${analytics.currentStreak} day streak',
-                              ),
-                            ),
-                          ],
+                        child: Text(
+                          summary.skipped
+                              ? 'Rest day'
+                              : '${summary.completed} of ${summary.planned} completed',
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
-                      SizedBox(
-                        width: 96,
-                        height: 96,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            SizedBox(
-                              width: 88,
-                              height: 88,
-                              child: CircularProgressIndicator(
-                                value: summary.rate,
-                                strokeWidth: 8,
-                                backgroundColor: Theme.of(context)
-                                    .colorScheme
-                                    .outlineVariant,
-                              ),
-                            ),
-                            Text(
-                              '${(summary.rate * 100).round()}%',
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
-                          ],
-                        ),
-                      ),
+                      Text('${(summary.rate * 100).round()}%'),
                     ],
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Metric('Planned', '${summary.planned}'),
-                      Metric('Completed', '${summary.completed}'),
-                      Metric('Pending', '${summary.pending}'),
-                    ],
+                  LinearProgressIndicator(
+                    value: summary.rate,
+                    minHeight: 7,
+                    borderRadius: BorderRadius.circular(8),
                   ),
+                  if (workload.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    InkWell(
+                      onTap: () => configureCapacity(context, app, todayKey),
+                      child: Text(
+                        workload,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
           if (summary.skipped)
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.spa_outlined),
-                title: const Text('Today is a rest day'),
-                subtitle: const Text(
-                  'Routine reminders are paused. Your history is preserved.',
-                ),
-                trailing: TextButton(
-                  onPressed: () => guard(
-                    context,
-                    () => app.repository.skip(todayKey, false),
-                  ),
-                  child: const Text('Resume'),
-                ),
+            TextButton(
+              onPressed: () =>
+                  guard(context, () => app.repository.skip(todayKey, false)),
+              child: const Text('Resume today’s reminders'),
+            ),
+          SectionTitle(
+            'Today’s tasks',
+            trailing: IconButton(
+              tooltip: 'Search and filter tasks',
+              onPressed: () => setState(() => tools = !tools),
+              icon: Icon(tools ? Icons.close : Icons.tune),
+            ),
+          ),
+          if (tools) ...[
+            TextField(
+              onChanged: (v) => setState(() => search = v),
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Find a task',
               ),
             ),
-          const SectionTitle('My Top 3'),
-          if (!app.forDay(todayKey).any((t) => t.top && !t.deleted))
-            const Text(
-              'Choose up to three tasks to give your day a little focus.',
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children:
+                    ['All', 'Pending', 'Completed', 'High', 'Medium', 'Low']
+                        .map(
+                          (s) => Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(s),
+                              selected: s == filter,
+                              onSelected: (_) =>
+                                  setState(() => app.taskFilter = s),
+                            ),
+                          ),
+                        )
+                        .toList(),
+              ),
             ),
-          ...app
-              .forDay(todayKey)
-              .where((t) => t.top && !t.deleted)
-              .map((t) => TaskTile(t)),
-          SectionTitle(
-            'Today’s intentions',
-            trailing: Text('${summary.pending} remaining'),
-          ),
-          TextField(
-            onChanged: (v) => setState(() => search = v),
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
-              hintText: 'Find an intention',
-            ),
-          ),
-          const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: ['All', 'Pending', 'Completed', 'High', 'Medium', 'Low']
-                  .map(
-                    (f) => Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(f),
-                        selected: f == filter,
-                        onSelected: (_) => setState(() {
-                          filter = f;
-                          app.taskFilter = f;
-                        }),
-                      ),
-                    ),
-                  )
-                  .toList(),
-            ),
-          ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: DropdownButton<String>(
+            DropdownButton<String>(
               value: sort,
               items: [
                 'My order',
@@ -319,11 +285,18 @@ class _TodayState extends ConsumerState<TodayScreen> {
               ].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
               onChanged: (v) => setState(() => sort = v!),
             ),
-          ),
+          ] else if (filter != 'All' || search.isNotEmpty)
+            TextButton(
+              onPressed: () => setState(() {
+                search = '';
+                app.taskFilter = 'All';
+              }),
+              child: const Text('Clear task filters'),
+            ),
           if (tasks.isEmpty)
             const EmptyState(
-              'A little space for possibility',
-              'Capture one thing you would like to make time for.',
+              'Make room for one small step',
+              'Add something manageable for today. Unscheduled ideas can wait in your Inbox.',
             ),
           if (sort == 'My order' && search.isEmpty && filter == 'All')
             ReorderableListView.builder(
@@ -331,14 +304,15 @@ class _TodayState extends ConsumerState<TodayScreen> {
               physics: const NeverScrollableScrollPhysics(),
               itemCount: tasks.length,
               onReorderItem: (old, next) => guard(context, () async {
-                final reordered = [...tasks];
-                final t = reordered.removeAt(old);
-                reordered.insert(next, t);
-                await app.run(() async {
-                  for (var i = 0; i < reordered.length; i++) {
-                    await app.db.writeTask(reordered[i].copy({'rank': i}));
-                  }
-                });
+                final moved = tasks.removeAt(old);
+                tasks.insert(next, moved);
+                await app.run(
+                  () => app.db.transaction(() async {
+                    for (var i = 0; i < tasks.length; i++) {
+                      await app.db.writeTask(tasks[i].copy({'rank': i}));
+                    }
+                  }),
+                );
               }),
               itemBuilder: (_, i) =>
                   TaskTile(tasks[i], key: ValueKey(tasks[i].id)),

@@ -5,16 +5,21 @@ import '../../shared/models/models.dart';
 import '../../shared/providers/app_state.dart';
 import '../../shared/widgets/common.dart';
 
-Future<void> editTask(BuildContext context, {Task? task, String? day}) =>
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => TaskEditor(task: task, day: day),
-      ),
-    );
+Future<void> editTask(
+  BuildContext context, {
+  Task? task,
+  String? day,
+  Map<String, dynamic>? capture,
+}) => Navigator.push(
+  context,
+  MaterialPageRoute(
+    builder: (_) => TaskEditor(task: task, day: day, capture: capture),
+  ),
+);
 
 class TaskEditor extends ConsumerStatefulWidget {
-  const TaskEditor({this.task, this.day, super.key});
+  const TaskEditor({this.task, this.day, this.capture, super.key});
+  final Map<String, dynamic>? capture;
   final Task? task;
   final String? day;
   @override
@@ -25,7 +30,8 @@ class _TaskEditorState extends ConsumerState<TaskEditor> {
   final form = GlobalKey<FormState>();
   late TextEditingController title, description, notes, subtasks;
   late String priority, category, day;
-  String? listId;
+  String? listId, goalId;
+  late TextEditingController estimate;
   String recurrence = 'None';
   int interval = 2;
   List<int> weekdays = [1, 3, 5];
@@ -36,9 +42,13 @@ class _TaskEditorState extends ConsumerState<TaskEditor> {
     super.initState();
     final t = widget.task;
     final settings = ref.read(appProvider).settings;
-    title = TextEditingController(text: t?.title);
+    title = TextEditingController(text: t?.title ?? widget.capture?['title']);
+    estimate = TextEditingController(
+      text: t?.estimatedMinutes?.toString() ?? '',
+    );
+    goalId = t?.goalId;
     description = TextEditingController(text: t?.description);
-    notes = TextEditingController(text: t?.notes);
+    notes = TextEditingController(text: t?.notes ?? widget.capture?['notes']);
     subtasks = TextEditingController(
       text: t?.subtasks.map((e) => e['title']).join('\n'),
     );
@@ -51,6 +61,7 @@ class _TaskEditorState extends ConsumerState<TaskEditor> {
 
   @override
   void dispose() {
+    estimate.dispose();
     title.dispose();
     description.dispose();
     notes.dispose();
@@ -64,11 +75,7 @@ class _TaskEditorState extends ConsumerState<TaskEditor> {
     final names = {...app.categories.map((e) => e['name'] as String), category};
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          widget.task == null
-              ? 'Plant a small intention'
-              : 'Edit your intention',
-        ),
+        title: Text(widget.task == null ? 'Add task' : 'Edit task'),
       ),
       body: Form(
         key: form,
@@ -91,23 +98,6 @@ class _TaskEditorState extends ConsumerState<TaskEditor> {
                   : null,
             ),
             const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              initialValue: priority,
-              decoration: const InputDecoration(labelText: 'Priority'),
-              items: priorities
-                  .map((p) => DropdownMenuItem(value: p, child: Text(p)))
-                  .toList(),
-              onChanged: (v) => priority = v!,
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              initialValue: category,
-              decoration: const InputDecoration(labelText: 'Category'),
-              items: names
-                  .map((p) => DropdownMenuItem(value: p, child: Text(p)))
-                  .toList(),
-              onChanged: (v) => category = v!,
-            ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.calendar_today_outlined),
@@ -120,140 +110,212 @@ class _TaskEditorState extends ConsumerState<TaskEditor> {
                 }
               },
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('One of my Top 3'),
-              subtitle: const Text('Your daily focus, independent of priority'),
-              value: top,
-              onChanged: (v) => setState(() => top = v),
-            ),
-            TextFormField(
-              controller: description,
-              maxLines: 3,
-              decoration: const InputDecoration(labelText: 'Description'),
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: notes,
-              maxLines: 3,
-              decoration: const InputDecoration(labelText: 'Private notes'),
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: subtasks,
-              maxLines: 4,
-              decoration: const InputDecoration(
-                labelText: 'Subtasks',
-                hintText: 'One small step per line',
-              ),
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              key: ValueKey('attachment:$listId'),
-              initialValue: app.lists.any((l) => l['id'] == listId)
-                  ? listId
-                  : null,
-              decoration: const InputDecoration(
-                labelText: 'Attach a Smart List',
-              ),
-              items: [
-                const DropdownMenuItem<String>(
-                  value: null,
-                  child: Text('No attachment'),
+            ExpansionTile(
+              title: const Text('More options'),
+              maintainState: true,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: priority,
+                  decoration: const InputDecoration(labelText: 'Priority'),
+                  items: priorities
+                      .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                      .toList(),
+                  onChanged: (v) => priority = v!,
                 ),
-                ...app.lists
-                    .where((l) => l['archived'] != true)
-                    .map(
-                      (l) => DropdownMenuItem(
-                        value: l['id'] as String,
-                        child: Text(l['title']),
-                      ),
-                    ),
-              ],
-              onChanged: (v) => setState(() => listId = v),
-            ),
-            TextButton.icon(
-              onPressed: () async {
-                final name = await askText(
-                  context,
-                  'Create an attached Smart List',
-                );
-                if (name != null) {
-                  final id = uuid.v4();
-                  await app.repository.saveList({
-                    'id': id,
-                    'title': name,
-                    'items': [],
-                    'color': 0xFF16805D,
-                    'icon': 'shopping',
-                    'rank': app.lists.length,
-                  });
-                  if (mounted) {
-                    setState(() => listId = id);
-                  }
-                }
-              },
-              icon: const Icon(Icons.add),
-              label: const Text('Create a Smart List'),
-            ),
-            if (widget.task?.recurrenceId == null) ...[
-              DropdownButtonFormField<String>(
-                initialValue: recurrence,
-                decoration: const InputDecoration(labelText: 'Repeat'),
-                items:
-                    [
-                          'None',
-                          'Daily',
-                          'Weekly',
-                          'Selected weekdays',
-                          'Monthly',
-                          'Custom',
-                        ]
-                        .map((v) => DropdownMenuItem(value: v, child: Text(v)))
-                        .toList(),
-                onChanged: (v) => setState(() => recurrence = v!),
-              ),
-              if (recurrence == 'Selected weekdays')
-                Wrap(
-                  children: List.generate(
-                    7,
-                    (i) => FilterChip(
-                      label: Text(['M', 'T', 'W', 'T', 'F', 'S', 'S'][i]),
-                      selected: weekdays.contains(i + 1),
-                      onSelected: (v) => setState(
-                        () => v ? weekdays.add(i + 1) : weekdays.remove(i + 1),
-                      ),
-                    ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  initialValue: category,
+                  decoration: const InputDecoration(labelText: 'Category'),
+                  items: names
+                      .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                      .toList(),
+                  onChanged: (v) => category = v!,
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('One of my Top 3'),
+                  subtitle: const Text(
+                    'Your daily focus, independent of priority',
                   ),
+                  value: top,
+                  onChanged: (v) => setState(() => top = v),
                 ),
-              if (recurrence == 'Custom')
                 TextFormField(
-                  initialValue: '2',
-                  decoration: const InputDecoration(
-                    labelText: 'Repeat every N days',
-                  ),
-                  keyboardType: TextInputType.number,
-                  validator: (v) => (int.tryParse(v ?? '') ?? 0) > 0
-                      ? null
-                      : 'Enter a positive interval',
-                  onChanged: (v) => interval = int.tryParse(v) ?? 2,
+                  controller: description,
+                  maxLines: 3,
+                  decoration: const InputDecoration(labelText: 'Description'),
                 ),
-              if (recurrence != 'None')
-                ListTile(
-                  title: const Text('Optional end date'),
-                  subtitle: Text(end ?? 'No end date'),
-                  trailing: IconButton(
-                    onPressed: () => setState(() => end = null),
-                    icon: const Icon(Icons.clear),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: notes,
+                  maxLines: 3,
+                  decoration: const InputDecoration(labelText: 'Private notes'),
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: subtasks,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: 'Subtasks',
+                    hintText: 'One small step per line',
                   ),
-                  onTap: () async {
-                    final d = await pickDay(context, initial: end ?? day);
-                    if (d != null) {
-                      setState(() => end = d);
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  key: ValueKey('attachment:$listId'),
+                  initialValue: app.lists.any((l) => l['id'] == listId)
+                      ? listId
+                      : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Attach a Smart List',
+                  ),
+                  items: [
+                    const DropdownMenuItem<String>(
+                      value: null,
+                      child: Text('No attachment'),
+                    ),
+                    ...app.lists
+                        .where((l) => l['archived'] != true)
+                        .map(
+                          (l) => DropdownMenuItem(
+                            value: l['id'] as String,
+                            child: Text(l['title']),
+                          ),
+                        ),
+                  ],
+                  onChanged: (v) => setState(() => listId = v),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    final name = await askText(
+                      context,
+                      'Create an attached Smart List',
+                    );
+                    if (name != null) {
+                      final id = uuid.v4();
+                      await app.repository.saveList({
+                        'id': id,
+                        'title': name,
+                        'items': [],
+                        'color': 0xFF16805D,
+                        'icon': 'shopping',
+                        'rank': app.lists.length,
+                      });
+                      if (mounted) {
+                        setState(() => listId = id);
+                      }
                     }
                   },
+                  icon: const Icon(Icons.add),
+                  label: const Text('Create a Smart List'),
                 ),
-            ],
+                if (widget.task?.recurrenceId == null) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: recurrence,
+                    decoration: const InputDecoration(labelText: 'Repeat'),
+                    items:
+                        [
+                              'None',
+                              'Daily',
+                              'Weekly',
+                              'Selected weekdays',
+                              'Monthly',
+                              'Custom',
+                            ]
+                            .map(
+                              (v) => DropdownMenuItem(value: v, child: Text(v)),
+                            )
+                            .toList(),
+                    onChanged: (v) => setState(() => recurrence = v!),
+                  ),
+                  if (recurrence == 'Selected weekdays')
+                    Wrap(
+                      children: List.generate(
+                        7,
+                        (i) => FilterChip(
+                          label: Text(['M', 'T', 'W', 'T', 'F', 'S', 'S'][i]),
+                          selected: weekdays.contains(i + 1),
+                          onSelected: (v) => setState(
+                            () => v
+                                ? weekdays.add(i + 1)
+                                : weekdays.remove(i + 1),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (recurrence == 'Custom')
+                    TextFormField(
+                      initialValue: '2',
+                      decoration: const InputDecoration(
+                        labelText: 'Repeat every N days',
+                      ),
+                      keyboardType: TextInputType.number,
+                      validator: (v) => (int.tryParse(v ?? '') ?? 0) > 0
+                          ? null
+                          : 'Enter a positive interval',
+                      onChanged: (v) => interval = int.tryParse(v) ?? 2,
+                    ),
+                  if (recurrence != 'None')
+                    ListTile(
+                      title: const Text('Optional end date'),
+                      subtitle: Text(end ?? 'No end date'),
+                      trailing: IconButton(
+                        onPressed: () => setState(() => end = null),
+                        icon: const Icon(Icons.clear),
+                      ),
+                      onTap: () async {
+                        final d = await pickDay(context, initial: end ?? day);
+                        if (d != null) {
+                          setState(() => end = d);
+                        }
+                      },
+                    ),
+                ],
+
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: estimate,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Estimated minutes',
+                    hintText: 'Optional · 5, 15, 30, 60…',
+                  ),
+                  validator: (v) =>
+                      v == null ||
+                          v.trim().isEmpty ||
+                          ((int.tryParse(v) ?? 0) >= 1 &&
+                              (int.tryParse(v) ?? 0) <= 1440)
+                      ? null
+                      : 'Enter 1–1440 minutes',
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  key: ValueKey('goal:$day:$goalId'),
+                  initialValue:
+                      app.goals.any(
+                        (g) => g['id'] == goalId && goalContains(g, day),
+                      )
+                      ? goalId
+                      : null,
+                  decoration: const InputDecoration(labelText: 'Weekly goal'),
+                  items: [
+                    const DropdownMenuItem<String>(
+                      value: null,
+                      child: Text('No linked goal'),
+                    ),
+                    ...app.goals
+                        .where((g) => goalContains(g, day))
+                        .map(
+                          (g) => DropdownMenuItem(
+                            value: g['id'] as String,
+                            child: Text(g['title']),
+                          ),
+                        ),
+                  ],
+                  onChanged: (v) => goalId = v,
+                ),
+              ],
+            ),
             const SizedBox(height: 24),
             FilledButton.icon(
               onPressed: saving
@@ -307,6 +369,9 @@ class _TaskEditorState extends ConsumerState<TaskEditor> {
                           recurrenceId: old?.recurrenceId,
                           occurrence: old?.occurrence,
                           source: old?.source,
+                          estimatedMinutes: int.tryParse(estimate.text),
+                          goalId: goalId,
+                          inboxId: old?.inboxId ?? widget.capture?['id'],
                           checklist: checklist,
                           subtasks: subtasks.text
                               .split('\n')
@@ -345,7 +410,7 @@ class _TaskEditorState extends ConsumerState<TaskEditor> {
                       }
                     }),
               icon: const Icon(Icons.check),
-              label: Text(saving ? 'Saving…' : 'Save intention'),
+              label: Text(saving ? 'Saving…' : 'Save task'),
             ),
             const SizedBox(height: 32),
           ],

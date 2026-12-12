@@ -44,7 +44,8 @@ class NativeStore(context:Context):java.io.Closeable {
     fun log(event:String){put("notification_logs",UUID.randomUUID().toString(),JSONObject().put("at",Instant.now().toString()).put("event",event));db.execSQL("DELETE FROM notification_logs WHERE id NOT IN (SELECT id FROM notification_logs ORDER BY rowid DESC LIMIT 300)")}
     fun transaction(block:()->Unit){db.beginTransaction();try{block();db.setTransactionSuccessful()}finally{db.endTransaction()}}
     fun movePending(day:String,to:String){transaction{tasks(day).filter{it.optString("status")=="pending"}.forEach{old->
-        val fresh=JSONObject(old.toString()).put("id",UUID.randomUUID().toString()).put("day",to).put("source",old.getString("id")).put("occurrence",JSONObject.NULL).put("recurrenceId",JSONObject.NULL).put("top",false).put("created",Instant.now().toString()).put("updated",Instant.now().toString())
+        val fresh=JSONObject(old.toString()).put("id",UUID.randomUUID().toString()).put("day",to).put("source",old.getString("id")).put("occurrence",JSONObject.NULL).put("recurrenceId",JSONObject.NULL).put("top",false).put("goalId",if(to.substring(0,10)==day.substring(0,10))old.opt("goalId") else JSONObject.NULL).put("created",Instant.now().toString()).put("updated",Instant.now().toString())
+        if(!old.isNull("goalId")){val goal=get("weekly_goals",old.getString("goalId"));val date=LocalDate.parse(to);if(goal!=null){val start=LocalDate.parse(goal.getString("week"));if(!date.isBefore(start)&&!date.isAfter(start.plusDays(6)))fresh.put("goalId",old.getString("goalId"))}}
         old.put("status","rescheduled").put("movedTo",to).put("updated",Instant.now().toString());saveTask(old);history(old,"rescheduled");saveTask(fresh);history(fresh,"carried_forward")
     }}}
     fun maintain(settings:JSONObject){transaction{
@@ -71,13 +72,13 @@ class NativeStore(context:Context):java.io.Closeable {
             }
             while(!date.isAfter(today)&&!date.isAfter(end)){
                 val matches=when(rule.optString("kind")){"Weekly"->date.dayOfWeek==start.dayOfWeek;"Selected weekdays"->(rule.optJSONArray("weekdays")?:JSONArray()).let{arr->(0 until arr.length()).any{arr.optInt(it)==date.dayOfWeek.value}};"Monthly"->date.dayOfMonth==minOf(start.dayOfMonth,date.lengthOfMonth());"Custom"->java.time.temporal.ChronoUnit.DAYS.between(start,date)%rule.optInt("interval",1).coerceAtLeast(1)==0L;else->true}
-                if(matches){val occurrence="${template.getString("id")}:$date";val exists=db.rawQuery("SELECT 1 FROM tasks WHERE occurrence=?",arrayOf(occurrence)).use{it.moveToFirst()};if(!exists){val task=JSONObject(template.getJSONObject("task").toString()).put("id",UUID.randomUUID().toString()).put("day",date.toString()).put("status","pending").put("completed",JSONObject.NULL).put("top",false).put("recurrenceId",template.getString("id")).put("occurrence",occurrence).put("created",Instant.now().toString()).put("updated",Instant.now().toString());task.put("source",JSONObject.NULL)
+                if(matches){val occurrence="${template.getString("id")}:$date";val exists=db.rawQuery("SELECT 1 FROM tasks WHERE occurrence=?",arrayOf(occurrence)).use{it.moveToFirst()};if(!exists){val task=JSONObject(template.getJSONObject("task").toString()).put("id",UUID.randomUUID().toString()).put("day",date.toString()).put("status","pending").put("completed",JSONObject.NULL).put("top",false).put("recurrenceId",template.getString("id")).put("occurrence",occurrence).put("created",Instant.now().toString()).put("updated",Instant.now().toString());task.put("source",JSONObject.NULL).put("goalId",JSONObject.NULL).put("inboxId",JSONObject.NULL)
                     val subtasks=task.optJSONArray("subtasks")?:JSONArray();for(i in 0 until subtasks.length())subtasks.getJSONObject(i).put("done",false)
                     val checklist=task.optJSONObject("checklist");val items=checklist?.optJSONArray("items")?:JSONArray();for(i in 0 until items.length())items.getJSONObject(i).put("done",false).put("available",true).put("archived",false)
                     saveTask(task);history(task,"generated")}}
                 date=date.plusDays(1)
             }
-            put("recurrence",template.getString("id"),template.put("generatedThrough",todayKey))
+            if(template.optString("generatedThrough")!=todayKey)put("recurrence",template.getString("id"),template.put("generatedThrough",todayKey))
         }
         if(settings.optBoolean("autoCarry")){val past=db.rawQuery("SELECT DISTINCT day FROM tasks WHERE day<? AND status='pending'",arrayOf(todayKey)).use{c->buildList{while(c.moveToNext())add(c.getString(0))}};past.forEach{movePending(it,todayKey)}}
     }}

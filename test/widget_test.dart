@@ -40,7 +40,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(NavigationDestination), findsNWidgets(5));
-    expect(find.text('New intention'), findsOneWidget);
+    expect(find.text('Add task'), findsOneWidget);
     await tester.tap(find.text('Calendar'));
     await tester.pumpAndSettle();
     expect(find.text('Every day tells a story.'), findsOneWidget);

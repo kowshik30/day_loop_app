@@ -28,8 +28,20 @@ Framework, open through a content URI, or share with the Android system share sh
 Missing viewers, storage failures and cancellation are surfaced without deleting app data.
 Temporary report copies stay in app-private cache and can be removed by Android.
 
-Backup uses a separate versioned JSON file containing the database tables and preferences.
-Restore validates format/schema/structure before asking to replace current local data, uses
-one transaction and reconciles notifications afterward. PDF/Excel cannot be restored as
-backups. Backup files are plain local JSON and include private notes and reflections; choose
-their destination with care. Restore accepts backups up to 64 MB to limit memory exhaustion.
+Backup writes an authenticated encrypted `.dayloop` envelope (version 1, database schema 2).
+It includes all product tables, preferences and private notes/reflections. Encryption uses
+AES-256-GCM with a random 16-byte salt, 12-byte nonce, 16-byte authentication tag and
+PBKDF2-HMAC-SHA256 (600,000 iterations). The format/version/KDF header is authenticated.
+Passwords must have 12–1024 characters; they are never stored. Keep your password separately:
+there is no password reset or recovery service. Encryption/decryption runs outside the UI isolate.
+
+Restore accepts encrypted backups and legacy schema-1 JSON backups, validates structure
+before confirmation, and replaces local data in one transaction. Wrong passwords or modified
+ciphertext cannot replace data. The plaintext payload limit is 64 MB (encoded encrypted
+container limit 96 MB). PDF/Excel reports cannot be restored as backups. Active timers become
+interrupted; runtime timer state and Sheets connection/credentials are excluded. Restoring
+requires explicit Sheets reconnection to a new mirror, protecting the previous spreadsheet.
+
+Optional report sections now include Focus Sessions, Weekly Goals and Weekly Reviews.
+Estimates and goal IDs are included in task details. Written weekly-review responses require
+the reflections option; notes/reflections remain excluded from reports by default.

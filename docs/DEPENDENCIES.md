@@ -22,9 +22,12 @@ available package cache. Dart static analysis checks the selected public Dart AP
 
 Licenses remain available in Flutter's generated package license registry. Lato is bundled
 under OFL-1.1; DejaVu Sans is bundled with its redistribution notices in assets/fonts.
-No commercial paid component, authentication SDK or remote service is needed.
+No paid component or remote service is required for core local use. Optional Google Sheets
+uses Google Identity Android authorization (play-services-auth 22.0.0), http 1.6.0 and
+connectivity_plus 7.3.2. cryptography 2.9.0 supplies local backup cryptography.
 Transitive packages may contain networking capabilities used by their generic APIs; DayLoop
-does not call remote font/network APIs and the release manifest requests no INTERNET access.
+does not download fonts. The manifest permits internet/network-state access for opt-in
+Google Sheets uploads. Access tokens are held in memory and never backed up.
 
 The selected notification plugin requires Android compile SDK 37 and AGP 9.1.1. Java 17 and
 core-library desugaring are configured; minimum Android SDK is 24. WorkManager is native,

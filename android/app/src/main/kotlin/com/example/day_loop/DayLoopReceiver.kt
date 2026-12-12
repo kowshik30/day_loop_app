@@ -16,7 +16,8 @@ class DayLoopReceiver:BroadcastReceiver(){
                 "skip"->{val record=store.get("days",day)?:JSONObject();store.put("days",day,record.put("skipped",true))}
                 "move"->store.movePending(day,LocalDate.now().plusDays(1).toString())
             };store.log("Action ${intent.getStringExtra("action")}")};NotificationScheduler.reconcile(context)}
-            else->NotificationScheduler.reconcile(context)
+            else->{FocusEngine.reconcile(context);NotificationScheduler.reconcile(context)}
         }
+        DayLoopWidget.refreshAll(context)
     }catch(e:Exception){android.util.Log.e("DayLoop","Background reconciliation failed",e);try{NotificationScheduler.recover(context)}catch(recovery:Exception){android.util.Log.e("DayLoop","Reminder recovery could not be scheduled",recovery)}}finally{pending.finish()}}}
 }

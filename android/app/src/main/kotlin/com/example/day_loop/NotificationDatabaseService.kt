@@ -22,10 +22,18 @@ class NotificationDatabaseService : Service() {
             }
             val reply = message.replyTo ?: return
             val clearDisplayed = message.data.getBoolean("clearDisplayed")
+            val command = message.data.getString("command") ?: "reconcile"
+            val args = Bundle(message.data)
             executor.execute {
                 val result = Message.obtain(null, NotificationBridge.FINISHED)
                 try {
+                    if(command=="focus") {
+                        val payload=FocusEngine.command(applicationContext,args)
+                        result.data=Bundle().apply { putString("payload",payload) }
+                    }
+                    FocusEngine.reconcile(applicationContext)
                     NotificationScheduler.reconcile(applicationContext, clearDisplayed)
+                    DayLoopWidget.refreshAll(applicationContext)
                 } catch (error: Exception) {
                     android.util.Log.e("DayLoop", "Reminder database reconciliation failed", error)
                     try {

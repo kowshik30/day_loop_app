@@ -19,6 +19,9 @@ const reportSections = {
   'reflections': 'Daily reflections',
   'lists': 'Historical Smart Lists',
   'charts': 'Charts & visualizations',
+  'focus': 'Focus sessions',
+  'goals': 'Weekly goals',
+  'reviews': 'Weekly review summaries',
   'notes': 'Private notes',
 };
 
@@ -154,6 +157,8 @@ Future<Uint8List> generateReport(Map<String, dynamic> input) async {
         'Rescheduled date',
         'Recurring',
         'Smart List',
+        'Estimate (min)',
+        'Weekly goal ID',
         if (sections.contains('notes')) 'Notes',
       ],
       ...selectedTasks.map(
@@ -169,6 +174,8 @@ Future<Uint8List> generateReport(Map<String, dynamic> input) async {
           t.movedTo == null ? '' : DateTime.parse(t.movedTo!),
           t.recurrenceId != null ? 'Yes' : 'No',
           t.checklist?['title'] ?? '',
+          t.estimatedMinutes ?? '',
+          t.goalId ?? '',
           if (sections.contains('notes')) '${t.description}\n${t.notes}',
         ],
       ),
@@ -277,6 +284,74 @@ Future<Uint8List> generateReport(Map<String, dynamic> input) async {
             return d.compareTo(from) >= 0 && d.compareTo(to) <= 0;
           })
           .map((r) => [r['at'], r['name'], '']),
+    ];
+  }
+  bool inRange(String day) =>
+      day.compareTo(from) >= 0 && day.compareTo(to) <= 0;
+  if (sections.contains('focus')) {
+    tables['Focus Sessions'] = [
+      ['Session ID', 'Date', 'Task', 'Phase', 'Focused minutes', 'Status'],
+      ...(input['focus_sessions'] as List? ?? [])
+          .where((r) => inRange(r['day']))
+          .map(
+            (r) => [
+              r['id'],
+              DateTime.parse(r['day']),
+              r['title'] ?? '',
+              r['phase'] ?? 'focus',
+              (r['focusedSeconds'] as num? ?? 0) / 60,
+              r['status'],
+            ],
+          ),
+    ];
+  }
+  if (sections.contains('goals')) {
+    tables['Weekly Goals'] = [
+      ['Goal ID', 'Week starting', 'Goal', 'Completed tasks', 'Target'],
+      ...(input['weekly_goals'] as List? ?? [])
+          .where((r) {
+            final end = dayKey(
+              DateTime.parse(r['week']).add(const Duration(days: 6)),
+            );
+            return r['week'].compareTo(to) <= 0 && end.compareTo(from) >= 0;
+          })
+          .map(
+            (r) => [
+              r['id'],
+              DateTime.parse(r['week']),
+              r['title'],
+              goalProgress(Map<String, dynamic>.from(r), tasks),
+              r['target'],
+            ],
+          ),
+    ];
+  }
+  if (sections.contains('reviews')) {
+    tables['Weekly Reviews'] = [
+      [
+        'Week starting',
+        'Completed tasks',
+        'Focus minutes',
+        if (sections.contains('reflections')) ...[
+          'Wins',
+          'Learnings',
+          'Next priorities',
+        ],
+      ],
+      ...(input['weekly_reviews'] as List? ?? [])
+          .where((r) => inRange(r['id']))
+          .map(
+            (r) => [
+              DateTime.parse(r['id']),
+              r['completed'] ?? 0,
+              r['focusMinutes'] ?? 0,
+              if (sections.contains('reflections')) ...[
+                r['wins'] ?? '',
+                r['learned'] ?? '',
+                (r['priorities'] as List? ?? []).join('\n'),
+              ],
+            ],
+          ),
     ];
   }
   if (input['format'] == 'xlsx') {

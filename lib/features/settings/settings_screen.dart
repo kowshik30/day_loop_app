@@ -4,14 +4,92 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../shared/models/models.dart';
 import '../../shared/providers/app_state.dart';
 import '../../shared/widgets/common.dart';
-import '../../core/backup/backup_service.dart';
-import '../../core/export/export_screen.dart';
 import '../recurring_tasks/recurring_screen.dart';
+import '../today/workload.dart';
 import 'notification_diagnostics_screen.dart';
+import 'backup_screen.dart';
+import 'sheets_sync_screen.dart';
 
-class SettingsScreen extends ConsumerWidget {
+class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, this.setup = false});
   final bool setup;
+  @override
+  Widget build(BuildContext context) {
+    if (setup) {
+      return const SettingsDetailScreen(group: 'reminders', embedded: true);
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          const Text('Make DayLoop fit your rhythm.'),
+          const SizedBox(height: 20),
+          ...<({String title, String subtitle, IconData icon, Widget screen})>[
+            (
+              title: 'Reminders',
+              subtitle: 'Daily check-ins and notification health',
+              icon: Icons.notifications_outlined,
+              screen: const SettingsDetailScreen(group: 'reminders'),
+            ),
+            (
+              title: 'Planning',
+              subtitle: 'Defaults, categories and recurring tasks',
+              icon: Icons.event_note_outlined,
+              screen: const SettingsDetailScreen(group: 'planning'),
+            ),
+            (
+              title: 'Appearance',
+              subtitle: 'Theme, feedback and motion',
+              icon: Icons.palette_outlined,
+              screen: const SettingsDetailScreen(group: 'appearance'),
+            ),
+            (
+              title: 'Google Sheets',
+              subtitle: 'Optional one-way sync',
+              icon: Icons.table_chart_outlined,
+              screen: const SheetsSyncScreen(),
+            ),
+            (
+              title: 'Backup & data',
+              subtitle: 'Encrypted backups and reports',
+              icon: Icons.lock_outline,
+              screen: const BackupScreen(),
+            ),
+            (
+              title: 'About & privacy',
+              subtitle: 'Your data and app information',
+              icon: Icons.info_outline,
+              screen: const SettingsDetailScreen(group: 'about'),
+            ),
+          ].map(
+            (item) => Card(
+              child: ListTile(
+                leading: Icon(item.icon),
+                title: Text(item.title),
+                subtitle: Text(item.subtitle),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => item.screen),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SettingsDetailScreen extends ConsumerWidget {
+  const SettingsDetailScreen({
+    required this.group,
+    this.embedded = false,
+    super.key,
+  });
+  final String group;
+  final bool embedded;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final app = ref.watch(appProvider), s = ref.watch(appProvider).settings;
@@ -40,137 +118,144 @@ class SettingsScreen extends ConsumerWidget {
                   guard(context, () => app.setSetting(enabled, v)),
             ),
       onTap: () => guard(context, () async {
-        final value = await showTimePicker(
+        final t = await showTimePicker(
           context: context,
           initialTime: TimeOfDay(
             hour: s.number(key) ~/ 60,
             minute: s.number(key) % 60,
           ),
         );
-        if (value != null) {
-          await app.setSetting(key, value.hour * 60 + value.minute);
-        }
+        if (t != null) await app.setSetting(key, t.hour * 60 + t.minute);
       }),
     );
     Widget interval(String key, String title) => ListTile(
       contentPadding: EdgeInsets.zero,
       title: Text(title),
       subtitle: Text('${s.number(key)} minutes'),
-      trailing: const Icon(Icons.tune),
       onTap: () => guard(context, () async {
-        final value = await askText(
+        final text = await askText(
           context,
           title,
           initial: '${s.number(key)}',
           label: 'Minutes (1–1440)',
         );
-        if (value == null) {
-          return;
+        if (text != null) {
+          final n = int.tryParse(text) ?? 0;
+          if (n < 1 || n > 1440) throw StateError('Choose 1–1440 minutes.');
+          await app.setSetting(key, n);
         }
-        final n = int.tryParse(value);
-        if (n == null || n < 1 || n > 1440) {
-          throw StateError('Enter a value from 1 to 1440 minutes.');
-        }
-        await app.setSetting(key, n);
       }),
     );
     final content = ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Text(
-          'Make room for your rhythm.',
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
-        const SectionTitle('Your daily check-ins'),
-        time('morning', 'Morning planning', enabled: 'morningEnabled'),
-        time('afternoon', 'Afternoon check-in', enabled: 'afternoonEnabled'),
-        time('evening', 'Evening check-in', enabled: 'eveningEnabled'),
-        time('review', 'End-of-day review', enabled: 'reviewEnabled'),
-        const SectionTitle('Gentle reminders'),
-        interval('noTaskInterval', 'No-task reminder interval'),
-        interval('pendingInterval', 'Pending-task reminder interval'),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Snooze duration'),
-          subtitle: Text('${s.number('snooze')} minutes'),
-          onTap: () => showDialog(
-            context: context,
-            builder: (c) => SimpleDialog(
-              title: const Text('Snooze for…'),
-              children: [
-                ...[15, 30, 60].map(
-                  (n) => SimpleDialogOption(
-                    onPressed: () {
-                      Navigator.pop(c);
-                      guard(context, () => app.setSetting('snooze', n));
-                    },
-                    child: Text('$n minutes'),
+        if (group == 'reminders') ...[
+          const Text('Choose when you would like a gentle check-in.'),
+          const SizedBox(height: 12),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.notifications_outlined),
+            title: const Text('Allow notifications'),
+            onTap: () => guard(context, () async {
+              final granted = await app.notifications.requestPermission();
+              if (!granted) {
+                if (context.mounted) {
+                  showFeedback(
+                    context,
+                    'Notifications are off. Allow them in Android settings.',
+                    action: SnackBarAction(
+                      label: 'Settings',
+                      onPressed: () => guard(
+                        context,
+                        app.notifications.openNotificationSettings,
+                      ),
+                    ),
+                  );
+                }
+                return;
+              }
+              final scheduled = await app.reconcileReminders();
+              if (context.mounted) {
+                showFeedback(
+                  context,
+                  scheduled
+                      ? 'Notifications allowed. Enabled reminders follow your schedule.'
+                      : 'Reminders need attention. Open notification diagnostics.',
+                );
+              }
+            }),
+          ),
+          time('morning', 'Morning planning', enabled: 'morningEnabled'),
+          time('afternoon', 'Afternoon check-in', enabled: 'afternoonEnabled'),
+          time('evening', 'Evening check-in', enabled: 'eveningEnabled'),
+          time('review', 'End-of-day review', enabled: 'reviewEnabled'),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('More reminder options'),
+            children: [
+              interval('noTaskInterval', 'No-task reminder interval'),
+              interval('pendingInterval', 'Pending-task reminder interval'),
+              interval('snooze', 'Snooze duration'),
+              time('quietStart', 'Quiet hours begin'),
+              time('quietEnd', 'Quiet hours end'),
+              const Text('Matching quiet-hour times disable quiet hours.'),
+              const SizedBox(height: 12),
+              const Text('Active days'),
+              Wrap(
+                spacing: 4,
+                children: List.generate(
+                  7,
+                  (i) => FilterChip(
+                    label: Text(
+                      ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i],
+                    ),
+                    selected: (s.data['activeDays'] as List).contains(i + 1),
+                    onSelected: (v) => guard(context, () async {
+                      final days = List<int>.from(s.data['activeDays']);
+                      v ? days.add(i + 1) : days.remove(i + 1);
+                      await app.setSetting('activeDays', days);
+                    }),
                   ),
                 ),
-                SimpleDialogOption(
-                  onPressed: () {
-                    Navigator.pop(c);
-                    guard(context, () async {
-                      final v = await askText(
-                        context,
-                        'Custom snooze',
-                        label: 'Minutes',
-                      );
-                      if (v != null) {
-                        final n = int.tryParse(v);
-                        if (n == null || n < 1 || n > 1440) {
-                          throw StateError('Choose 1–1440 minutes');
-                        }
-                        await app.setSetting('snooze', n);
-                      }
-                    });
-                  },
-                  child: const Text('Custom…'),
-                ),
-              ],
+              ),
+              toggle('weekends', 'Weekend reminders'),
+              toggle('vacation', 'Vacation mode'),
+              toggle('sound', 'Notification sound'),
+              toggle('vibration', 'Vibration'),
+              toggle('motivation', 'Motivational messages'),
+              toggle('weeklyReport', 'Weekly summary notification'),
+              toggle('reflectionReminder', 'Daily reflection reminder'),
+            ],
+          ),
+          const SectionTitle('Delivery settings'),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.alarm),
+            title: const Text('Precise reminder access'),
+            subtitle: const Text(
+              'Optional. Android may delay reminders without it.',
+            ),
+            onTap: () => guard(context, app.notifications.requestExactAccess),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.fact_check_outlined),
+            title: const Text('Notification diagnostics'),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const NotificationDiagnosticsScreen(),
+              ),
             ),
           ),
-        ),
-        time('quietStart', 'Quiet hours begin'),
-        time('quietEnd', 'Quiet hours end'),
-        const Text(
-          'When start and end match, quiet hours are disabled.',
-          style: TextStyle(fontSize: 12),
-        ),
-        const SizedBox(height: 8),
-        const Text('Active days'),
-        Wrap(
-          spacing: 4,
-          children: List.generate(
-            7,
-            (i) => FilterChip(
-              label: Text(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]),
-              selected: (s.data['activeDays'] as List).contains(i + 1),
-              onSelected: (v) => guard(context, () async {
-                final list = List<int>.from(s.data['activeDays']);
-                v ? list.add(i + 1) : list.remove(i + 1);
-                await app.setSetting('activeDays', list);
-              }),
-            ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.notification_add_outlined),
+            title: const Text('Send test notification'),
+            onTap: () => guard(context, app.notifications.testNotification),
           ),
-        ),
-        toggle('weekends', 'Weekend reminders'),
-        toggle(
-          'vacation',
-          'Vacation mode',
-          subtitle: 'Pause routine reminders while you take a break',
-        ),
-        toggle(
-          'sound',
-          'Notification sound',
-          subtitle: 'Applies to newly created notification channels',
-        ),
-        toggle('vibration', 'Vibration'),
-        toggle('motivation', 'Motivational messages'),
-        toggle('weeklyReport', 'Weekly report notification'),
-        toggle('reflectionReminder', 'Daily reflection reminder'),
-        if (!setup) ...[
-          const SectionTitle('Plan your way'),
+        ],
+        if (group == 'planning') ...[
           DropdownButtonFormField<String>(
             key: ValueKey(s.text('defaultPriority')),
             initialValue: s.text('defaultPriority'),
@@ -183,6 +268,7 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
+            key: ValueKey(s.text('defaultCategory')),
             initialValue:
                 app.categories.any(
                   (c) => c['name'] == s.text('defaultCategory'),
@@ -192,18 +278,18 @@ class SettingsScreen extends ConsumerWidget {
             decoration: const InputDecoration(labelText: 'Default category'),
             items: app.categories
                 .map(
-                  (p) => DropdownMenuItem(
-                    value: p['name'] as String,
-                    child: Text(p['name']),
+                  (c) => DropdownMenuItem(
+                    value: c['name'] as String,
+                    child: Text(c['name']),
                   ),
                 )
                 .toList(),
             onChanged: (v) =>
                 guard(context, () => app.setSetting('defaultCategory', v)),
           ),
+          const SizedBox(height: 12),
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.category_outlined),
             title: const Text('Manage categories'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.push(
@@ -213,169 +299,67 @@ class SettingsScreen extends ConsumerWidget {
           ),
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.repeat),
-            title: const Text('Recurring intentions'),
+            title: const Text('Recurring tasks'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const RecurringScreen()),
             ),
           ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Today’s available time'),
+            onTap: () => configureCapacity(context, app, todayKey),
+          ),
           toggle(
             'autoCarry',
             'Automatically carry unfinished tasks',
-            subtitle: 'Creates a linked task and preserves the source outcome',
+            subtitle: 'Keep source history and create a linked task for today.',
           ),
-          const SectionTitle('A comfortable space'),
+        ],
+        if (group == 'appearance') ...[
           DropdownButtonFormField<String>(
             key: ValueKey(s.text('theme')),
             initialValue: s.text('theme'),
-            decoration: const InputDecoration(labelText: 'Appearance'),
+            decoration: const InputDecoration(labelText: 'Theme'),
             items: [
               'system',
               'light',
               'dark',
-            ].map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
+            ].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
             onChanged: (v) => guard(context, () => app.setSetting('theme', v)),
           ),
           toggle('haptics', 'Gentle haptic feedback'),
           toggle('reducedMotion', 'Reduce animations'),
-          const SectionTitle('Your data, in your hands'),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.ios_share),
-            title: const Text('Export history · PDF & Excel'),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const ExportScreen()),
-            ),
+        ],
+        if (group == 'about') ...[
+          Text('DayLoop', style: Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height: 8),
+          const Text(
+            'Small steps. Better days. A better you.\n\nCore tasks, lists, reflections and reminders work offline without an account. Google Sheets is an optional connection that uploads only the data you choose, while the app is open. There are no ads, remote analytics, location tracking or external AI services.\n\nEncrypted backups protect exported backup files. Google Sheets cells remain readable. Uninstalling can remove local data; keep a backup somewhere safe.\n\nVersion 1.1.0',
           ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.save_outlined),
-            title: const Text('Create local backup'),
-            subtitle: const Text(
-              'A complete versioned copy, separate from reports',
-            ),
-            onTap: () => guard(context, () async {
-              final saved = await BackupService(app).backup();
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(saved ? 'Backup saved' : 'Backup cancelled'),
-                  ),
-                );
-              }
-            }),
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.settings_backup_restore),
-            title: const Text('Restore local backup'),
-            onTap: () => guard(context, () async {
-              final service = BackupService(app);
-              final data = await service.chooseRestore();
-              if (data == null || !context.mounted) {
-                return;
-              }
-              if (await confirm(
-                context,
-                'Replace local DayLoop data?',
-                'This validated backup replaces your tasks, checklists, history and preferences. Create a backup of the current data first if you need to keep it.',
-              )) {
-                await service.restore(data);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Backup restored. Reminders recalculated.'),
-                    ),
-                  );
-                }
-              }
-            }),
+          TextButton(
+            onPressed: () =>
+                showLicensePage(context: context, applicationName: 'DayLoop'),
+            child: const Text('Open-source licenses'),
           ),
         ],
-        const SectionTitle('Notification reliability'),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.notifications_outlined),
-          title: const Text('Allow notifications'),
-          subtitle: const Text(
-            'Friendly check-ins need Android notification permission.',
-          ),
-          onTap: () => guard(context, () async {
-            final granted = await app.notifications.requestPermission();
-            if (!granted) {
-              if (context.mounted) {
-                showFeedback(
-                  context,
-                  'Notifications are off. You can allow them in Android settings.',
-                  action: SnackBarAction(
-                    label: 'Settings',
-                    onPressed: () => guard(
-                      context,
-                      app.notifications.openNotificationSettings,
-                    ),
-                  ),
-                );
-              }
-              return;
-            }
-            final scheduled = await app.reconcileReminders();
-            if (context.mounted) {
-              showFeedback(
-                context,
-                scheduled
-                    ? 'Notifications allowed. Enabled reminders will follow your daily schedule.'
-                    : 'Notifications allowed, but reminders need attention. Open notification diagnostics.',
-              );
-            }
-          }),
-        ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.alarm),
-          title: const Text('Precise reminder access'),
-          subtitle: const Text(
-            'Optional. Without access, Android may deliver reminders later.',
-          ),
-          onTap: () => guard(context, app.notifications.requestExactAccess),
-        ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.fact_check_outlined),
-          title: const Text('Notification diagnostics'),
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const NotificationDiagnosticsScreen(),
-            ),
-          ),
-        ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.notification_add_outlined),
-          title: const Text('Send test notification'),
-          onTap: () => guard(context, app.notifications.testNotification),
-        ),
-        if (!setup) ...[
-          const SectionTitle('Privacy & about'),
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
-                'DayLoop works fully offline. No accounts, advertising, tracking, location access, backend or external AI services. Your tasks, reflections and checklists stay in app-private storage. Reports and backups leave the app only when you choose to save or share them.\n\nUninstalling DayLoop can remove local data. Keep a local backup somewhere safe.\n\nDayLoop 1.0.0\nSmall steps. Better days. A better you.',
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 32),
+        const SizedBox(height: 24),
       ],
     );
-    return setup
+    return embedded
         ? content
         : Scaffold(
-            appBar: AppBar(title: const Text('Your rhythm')),
+            appBar: AppBar(
+              title: Text(
+                {
+                  'reminders': 'Reminders',
+                  'planning': 'Planning',
+                  'appearance': 'Appearance',
+                  'about': 'About & privacy',
+                }[group]!,
+              ),
+            ),
             body: content,
           );
   }
