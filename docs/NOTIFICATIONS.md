@@ -97,3 +97,14 @@ reported independently and does not prevent opening successfully loaded local ta
 Notification permission requests report the Android permission result separately from
 reconciliation. A scheduling failure no longer masquerades as a permission denial; it is
 retained in diagnostics and surfaced through the Today reminder-health card.
+
+
+## Morning motivation
+
+Morning planning reminders rotate through 60 original, action-focused prompts using the
+local calendar date. The same prompt stays stable throughout a day, including repeated
+planning reminders, and the rotation continues across month/year boundaries. No download
+or AI request is needed. The collection cycles every 60 calendar days; days without delivery
+still advance the calendar rotation. Existing morning eligibility (no tasks planned), enabled
+check-ins, quiet hours, active days, vacation and notification permissions still apply.
+Turning motivational wording off keeps the existing plain reminder text.

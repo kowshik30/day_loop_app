@@ -21,7 +21,9 @@ object NotificationRuleEngine {
         if(!allowed(s,day,now))return null
         val completed=tasks.count{it.optString("status")=="completed"};val pending=tasks.count{it.optString("status")=="pending"};val high=tasks.count{it.optString("status")=="pending"&&it.optString("priority")=="High"}
         val decision = when(kind){
-            "morning"->if(tasks.isEmpty())NotificationDecision("Start with intention","Good morning! A fresh day awaits. What are your priorities today?","daily_planning","create")else null
+            "morning"->if(tasks.isEmpty()) {
+                NotificationDecision("Give today a clear direction",MorningMotivation.message(now.toLocalDate()),"daily_planning","create")
+            }else null
             "afternoon"->if(pending>0)NotificationDecision("Keep your momentum","You've completed $completed of ${tasks.size} tasks. Update your progress.","progress_checkins")else null
             "evening"->if(pending>0)NotificationDecision("Finish what matters","You have $pending tasks remaining today.${if(high>0)" $high are high priority." else ""}","progress_checkins")else null
             "review"->when{tasks.isNotEmpty()&&completed==tasks.size&&!appreciated->NotificationDecision("You showed up for yourself","Excellent work! You've accomplished everything you planned today. Be proud of your progress.","achievements","today",true)

@@ -197,31 +197,97 @@ class _TodayState extends ConsumerState<TodayScreen> {
             ),
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      Expanded(
-                        child: Text(
-                          summary.skipped
-                              ? 'Rest day'
-                              : '${summary.completed} of ${summary.planned} completed',
-                          style: Theme.of(context).textTheme.titleMedium,
+                      Semantics(
+                        label: 'Daily progress',
+                        value:
+                            '${summary.completed} of ${summary.planned} tasks completed',
+                        child: ExcludeSemantics(
+                          child: SizedBox(
+                            width: 108,
+                            height: 108,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                SizedBox.expand(
+                                  child: CircularProgressIndicator(
+                                    value: summary.rate,
+                                    strokeWidth: 9,
+                                    strokeCap: StrokeCap.round,
+                                    backgroundColor: Theme.of(context)
+                                        .colorScheme
+                                        .surfaceContainerHigh,
+                                  ),
+                                ),
+                                Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '${(summary.rate * 100).round()}%',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .headlineSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                    ),
+                                    Text(
+                                      'today',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                      Text('${(summary.rate * 100).round()}%'),
+                      const SizedBox(width: 24),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              summary.skipped
+                                  ? 'Rest day'
+                                  : 'Today’s progress',
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '${summary.completed} of ${summary.planned} tasks completed',
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              summary.skipped
+                                  ? 'Make room to recharge.'
+                                  : summary.planned == 0
+                                  ? 'Start with one small task.'
+                                  : summary.perfect
+                                  ? 'A little moment to celebrate.'
+                                  : 'One small step at a time.',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  LinearProgressIndicator(
-                    value: summary.rate,
-                    minHeight: 7,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
                   if (workload.isNotEmpty) ...[
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
                     InkWell(
                       onTap: () => configureCapacity(context, app, todayKey),
                       child: Text(
