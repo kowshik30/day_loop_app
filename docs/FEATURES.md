@@ -12,7 +12,7 @@ adding permanent feature cards. Settings shows short categories instead of all s
 |---|---|---|
 | Inbox | Today inbox icon, widget Inbox | Unscheduled captures stay outside daily completion counts; planning converts the capture into a linked task atomically. |
 | Day templates | Today menu | Create/edit/duplicate/delete templates or save today; preview a date and confirm applying independent tasks/checklists. Existing Top 3 slots are respected. |
-| Focus timer | Task details, Today menu, Insights | 25/5 Pomodoro presets and custom focus/break durations; pause, resume, stop, history. Separate from checklist Focus Mode. |
+| Focus timer | Task details, Today toolbar timer icon, Insights | 25/5 Pomodoro presets and custom focus/break durations; pause, resume, stop, history. Separate from checklist Focus Mode. |
 | Weekly goals | Insights | Task-count target per Monday-start week; link a task through More options. Completion/reopening updates progress; cross-week rescheduling clears the goal link. |
 | Available time | Today menu | Optional daily capacity; task estimates show pending workload, unknown estimates and gentle over-capacity guidance. |
 | Weekly review | Insights | Wins, learning, next three priorities, completion/focus summary, and explicit selection/confirmation of tasks to carry to next Monday. Review and moves commit together. |

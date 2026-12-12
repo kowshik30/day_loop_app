@@ -90,6 +90,14 @@ class _TodayState extends ConsumerState<TodayScreen> {
               child: const Icon(Icons.inbox_outlined),
             ),
           ),
+          IconButton(
+            tooltip: 'Focus timer',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const FocusScreen()),
+            ),
+            icon: const Icon(Icons.timer_outlined),
+          ),
           PopupMenuButton<String>(
             tooltip: 'Day options',
             onSelected: (v) => guard(context, () async {
@@ -101,11 +109,6 @@ class _TodayState extends ConsumerState<TodayScreen> {
                   );
                 case 'capacity':
                   await configureCapacity(context, app, todayKey);
-                case 'focus':
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const FocusScreen()),
-                  );
                 case 'reflection':
                   await Navigator.push(
                     context,
@@ -137,7 +140,6 @@ class _TodayState extends ConsumerState<TodayScreen> {
                 value: 'capacity',
                 child: Text('Set available time'),
               ),
-              const PopupMenuItem(value: 'focus', child: Text('Focus timer')),
               const PopupMenuItem(
                 value: 'reflection',
                 child: Text('Daily reflection'),
