@@ -3,8 +3,8 @@
 ## A quiet interface
 
 The main navigation remains Today, Calendar, Smart Lists, Insights, Settings. Today shows
-one task list with Top 3 first; a task never appears twice. Add task initially asks for title
-and date. More options contains estimates, goal, priority/category, subtasks and checklist.
+one task list with Top 3 first; a task never appears twice. Add task initially asks for title,
+date, category and priority. More options contains estimates, goal, subtasks and checklist.
 Task details open separately. Today’s overflow holds occasional planning tools rather than
 adding permanent feature cards. Settings shows short categories instead of all settings at once.
 
